@@ -4,7 +4,7 @@ Core Data tests frequently give false confidence because they run against `NSInM
 
 ## Shared `NSManagedObjectModel` Pattern
 
-Loading `.momd` twice in one test process registers two `NSEntityDescription` instances per entity and crashes with:
+Loading `.momd` twice in one test process registers two `NSEntityDescription` instances per entity, which logs these errors and crashes code that uses `Article.entity()`:
 `Failed to find a unique match for an NSEntityDescription` or `Multiple NSEntityDescriptions claim the NSManagedObject subclass`.
 
 ```swift

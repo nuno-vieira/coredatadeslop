@@ -36,10 +36,15 @@ nonisolated func makeModel(
 }
 
 @MainActor
-func openStore(_ model: NSManagedObjectModel, at url: URL) async throws -> NSPersistentContainer {
+func openStore(
+    _ model: NSManagedObjectModel,
+    at url: URL,
+    options: [String: NSObject] = [:]
+) async throws -> NSPersistentContainer {
     let container = NSPersistentContainer(name: "Verify", managedObjectModel: model)
     let description = NSPersistentStoreDescription(url: url)
     description.shouldAddStoreAsynchronously = false
+    for (key, value) in options { description.setOption(value, forKey: key) }
     container.persistentStoreDescriptions = [description]
     try await container.loadSingleStore()
     return container
@@ -233,6 +238,29 @@ struct VerifySkillPatterns {
             assert(migrated.count == 1 && (migrated.first?.value(forKey: "title") as? String) == "Hello",
                    "Staged v1->v3 migration lost data")
             assert((migrated.first?.value(forKey: "slug") as? String) == "hello", "willMigrateHandler did not backfill slug")
+
+            // A failed willMigrateHandler runs again on the next launch; a failed didMigrateHandler never does
+            for usesWillMigrate in [true, false] {
+                let url = migDir.appendingPathComponent("retry\(usesWillMigrate).sqlite")
+                try closeStores(of: try await openStore(v1, at: url))
+                var handlerRan = false
+                for failing in [true, false] {
+                    let stage = NSCustomMigrationStage(migratingFrom: v1Ref, to: v2Ref)
+                    let handler: (NSStagedMigrationManager, NSCustomMigrationStage) throws -> Void = { _, _ in
+                        if failing { throw CocoaError(.userCancelled) }
+                        handlerRan = true
+                    }
+                    if usesWillMigrate { stage.willMigrateHandler = handler } else { stage.didMigrateHandler = handler }
+                    let manager = NSStagedMigrationManager([stage])
+                    do {
+                        try closeStores(of: try await openStore(v2, at: url, options: [NSPersistentStoreStagedMigrationManagerOptionKey: manager]))
+                        assert(!failing, "A throwing migration handler did not fail the load")
+                    } catch {
+                        assert(failing, "Relaunch after a failed handler did not load: \(error)")
+                    }
+                }
+                assert(handlerRan == usesWillMigrate, "Migration handler retry behavior changed; update rule #8")
+            }
         }
 
         // 2. performBackgroundTask inherits overridden newBackgroundContext()

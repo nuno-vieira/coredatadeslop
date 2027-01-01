@@ -43,7 +43,7 @@ nonisolated final class InvoiceEntity: NSManagedObject {
 }
 ```
 
-- **Batch caveat:** `NSBatchInsertRequest` and `NSBatchUpdateRequest` execute directly in SQLite and bypass `validateFor*` and model-level min/max/regex checks. Validate payloads before building batch requests.
+- **Batch caveat:** `NSBatchInsertRequest` still enforces model-level required/min/max/regex rules (one bad row fails the whole request) but skips `validateFor*`. `NSBatchUpdateRequest` skips both and can write values the model forbids. Validate payloads before building batch updates.
 - **Validation error inspection:** Multiple failures wrap in `CocoaError.validationMultipleErrors` with `error.userInfo[NSDetailedErrorsKey] as? [NSError]`. Single failures expose `CocoaError.validationObject`, `.validationKey`, `.validationPredicate`, and `.validationValue`.
 - **Find:** `.xcdatamodel/contents` attributes marked `optional="YES"` where Swift code force-unwraps (`!`) or comments say "always set"; enum raw-value strings with no validation or constraint; `validate*` overrides that forget `try super.validateForInsert()`.
 - **Clear:** CloudKit-backed entities where attributes must be optional or have default values by CloudKit requirement (document and validate in `validateFor*`).
@@ -156,6 +156,6 @@ Storing images, PDFs, or audio blobs inline in SQLite inflates database pages, b
 - **Money & exact decimals:** Use `Decimal` (`NSDecimalNumber`) or `Integer 64` minor units (cents). Never store currency in `Double` or `Float`.
 - **Integer widths:** Use `Integer 64` for timestamps-in-ms, byte counts, snowflake IDs, or external 64-bit server IDs (`Integer 16`/`Integer 32` silently overflow).
 - **Dates:** Core Data's `Date` attribute stores a UTC `TimeInterval` (seconds since 2001-01-01 reference date). Store instants in `Date`, never formatted local-timezone strings. Note sub-microsecond precision limits if used as strict tiebreakers.
-- **Model vs Swift optionality:** Core Data's `.xcdatamodel` `Optional` flag is a *save-time* validation rule, not a compile-time initializer guarantee. Avoid non-optional `@NSManaged var foo: String` backed by an optional `.xcdatamodel` attribute — reading a `nil` row through `String` silently gives `""`, so missing data goes unnoticed.
+- **Model vs Swift optionality:** Core Data's `.xcdatamodel` `Optional` flag is a *save-time* validation rule, not a compile-time initializer guarantee. Avoid non-optional `@NSManaged var foo: String` backed by an optional `.xcdatamodel` attribute — reading a `nil` row silently gives an empty `String` or `Data`, and crashes for `Date`, `UUID`, or `URL`.
 - **Find:** `attributeType="Double"` or `"Float"` on `price*`/`amount*`/`balance*`; `attributeType="Integer 16"` or `"Integer 32"` on external IDs or byte counters; non-optional `@NSManaged` properties whose `.xcdatamodel` attribute has `optional="YES"` and no default value.
 - **Clear:** Non-optional `@NSManaged` properties whose `.xcdatamodel` attribute is `optional="NO"` with a non-nil default or guaranteed assignment in `awakeFromInsert()`.
