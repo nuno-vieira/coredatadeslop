@@ -1,0 +1,182 @@
+{
+  "1": {
+    "avoidLabel": "Validation only in a SwiftUI view — background sync bypasses it",
+    "avoid": "Button(\"Save\") {\n  guard !invoice.statusRaw.isEmpty, invoice.paidAt != nil else { return }\n  try? viewContext.save()\n}",
+    "useLabel": "Enforce cross-property invariants in `validateForInsert` / `validateForUpdate`",
+    "use": "override func validateForInsert() throws {\n  try super.validateForInsert()\n  if statusRaw == \"paid\", paidAt == nil {\n    throw InvoiceValidationError.missingPaidAt\n  }\n}"
+  },
+  "2": {
+    "avoidLabel": "Manually synced counter & redundant flag drift on concurrent writes",
+    "avoid": "@NSManaged var articlesCount: Int64 // drifts on bulk writes\n@NSManaged var isVerified: Bool     // allows true + nil\n@NSManaged var verifiedAt: Date?",
+    "useLabel": "Use derived attributes (`articles.@count`) and one timestamp fact",
+    "use": "// .xcdatamodel: articlesCount (derived: articles.@count)\n// .xcdatamodel: searchName    (derived: canonical:(name))\n@NSManaged var verifiedAt: Date?\nvar isVerified: Bool { verifiedAt != nil }"
+  },
+  "3": {
+    "avoidLabel": "Missing inverse and blind `Cascade` into billing history",
+    "avoid": "<!-- .xcdatamodel -->\n<relationship name=\"invoices\" destinationEntity=\"Invoice\"\n  deletionRule=\"Cascade\"/> <!-- no inverseName, wipes history! -->",
+    "useLabel": "Explicit inverse and `Deny` / `Nullify` protecting history",
+    "use": "<!-- .xcdatamodel -->\n<relationship name=\"invoices\" destinationEntity=\"Invoice\"\n  inverseName=\"customer\" inverseEntity=\"Invoice\"\n  deletionRule=\"Deny\"/>"
+  },
+  "4": {
+    "avoidLabel": "Unique constraint on entity while background context keeps `NSErrorMergePolicy`",
+    "avoid": "let bg = container.newBackgroundContext()\n// Default NSErrorMergePolicy crashes with\n// CocoaError.managedObjectConstraintMerge (133021)",
+    "useLabel": "Match merge policy to writer intent on every context",
+    "use": "// Server-sync upsert writer: incoming values win\nbg.mergePolicy = NSMergeByPropertyObjectTrumpMergePolicy\n// Read-mostly keep-existing writer:\nviewContext.mergePolicy = NSMergeByPropertyStoreTrumpMergePolicy"
+  },
+  "5": {
+    "avoidLabel": "Default insecure `NSKeyedUnarchiveFromData` and inline media blobs",
+    "avoid": "<!-- .xcdatamodel -->\n<attribute name=\"color\" attributeType=\"Transformable\"/>\n<attribute name=\"photo\" attributeType=\"Binary\"/>",
+    "useLabel": "`NSSecureUnarchiveFromDataTransformer` registered pre-load & external storage",
+    "use": "@objc(ColorValueTransformer)\nfinal class ColorValueTransformer: NSSecureUnarchiveFromDataTransformer {\n  override static var allowedTopLevelClasses: [AnyClass] { [UIColor.self] }\n}\n// Register before loadPersistentStores + allowsExternalBinaryDataStorage=\"YES\""
+  },
+  "6": {
+    "avoidLabel": "`Double` currency, `Int32` server IDs, and force-bridged optional attributes",
+    "avoid": "@NSManaged var price: Double          // loses cents\n@NSManaged var externalID: Int32      // overflows 64-bit IDs\n@NSManaged var title: String          // optional=\"YES\" in model -> crash",
+    "useLabel": "`Decimal` / minor-unit `Int64` and honest model optionality",
+    "use": "@NSManaged var priceCents: Int64      // or NSDecimalNumber\n@NSManaged var externalID: Int64\n@NSManaged var title: String          // optional=\"NO\" + defaultValueString"
+  },
+  "7": {
+    "avoidLabel": "Editing a shipped `.xcdatamodel` or renaming without `renamingIdentifier`",
+    "avoid": "<!-- Editing Model v1 after release breaks existing users with\n     NSPersistentStoreIncompatibleVersionHashError (134100) -->\n<attribute name=\"paintColor\" attributeType=\"String\"/>",
+    "useLabel": "New `.xcdatamodel` version with `renamingIdentifier` preserving data",
+    "use": "<!-- Model v2.xcdatamodel/contents -->\n<attribute name=\"paintColor\" attributeType=\"String\"\n  renamingIdentifier=\"color\"/>"
+  },
+  "8": {
+    "avoidLabel": "Using latest Swift `NSManagedObject` subclasses inside a migration handler",
+    "avoid": "stage.willMigrateHandler = { mgr, _ in\n  // Article reflects V3 schema, not V1!\n  let rows = try ctx.fetch(Article.fetchRequest())\n}",
+    "useLabel": "`NSStagedMigrationManager` `[iOS 17+]` with generic KVC & restartable batches",
+    "use": "let stage = NSCustomMigrationStage(migratingFrom: v1Ref, to: v2Ref)\nstage.willMigrateHandler = { mgr, _ in\n  let req = NSFetchRequest<NSManagedObject>(entityName: \"Article\")\n  req.predicate = NSPredicate(format: \"slug == nil\")\n  for row in try ctx.fetch(req) { row.setValue(\"fallback\", forKey: \"slug\") }\n  try ctx.save()\n}"
+  },
+  "9": {
+    "avoidLabel": "Enabling deferred lightweight migration without ever running cleanup",
+    "avoid": "description.setOption(\n  true as NSNumber,\n  forKey: NSPersistentStoreDeferredLightweightMigrationOptionKey\n)\n// Dead columns & unindexed tables stay forever",
+    "useLabel": "Check metadata and finish deferred work in a `BGProcessingTask`",
+    "use": "let meta = try NSPersistentStoreCoordinator.metadataForPersistentStore(\n  type: .sqlite, at: storeURL\n)\nif (meta[NSPersistentStoreDeferredLightweightMigrationOptionKey] as? Bool) == true {\n  try coordinator.finishDeferredLightweightMigration()\n}"
+  },
+  "10": {
+    "avoidLabel": "Unlinking `.sqlite` via `FileManager` or keeping removed iOS 26 ubiquitous keys",
+    "avoid": "try FileManager.default.removeItem(at: storeURL) // corrupts WAL locks!\ndesc.setOption(\"App\", forKey: NSPersistentStoreUbiquitousContentNameKey)",
+    "useLabel": "`destroyPersistentStore` & `cachedModelForPersistentStore` `[iOS 26.4+]`",
+    "use": "try coordinator.destroyPersistentStore(at: storeURL, type: .sqlite, options: opts)\n// Inspect an on-disk store's schema without warming up a stack (iOS 26.4+):\nlet model = try NSPersistentStoreCoordinator.cachedModelForPersistentStore(\n  at: storeURL, options: opts\n)"
+  },
+  "11": {
+    "avoidLabel": "`NSInMemoryStoreType` skips SQLite constraints, batch ops, and history",
+    "avoid": "let desc = NSPersistentStoreDescription()\ndesc.type = NSInMemoryStoreType\n// Batch requests & unique constraints won't match production SQLite!",
+    "useLabel": "SQLite at `/dev/null` (or unique temp file) with a shared `NSManagedObjectModel`",
+    "use": "let container = AppContainer(name: \"Model\", managedObjectModel: .shared)\nlet desc = NSPersistentStoreDescription(url: URL(fileURLWithPath: \"/dev/null\"))\ndesc.type = NSSQLiteStoreType\ncontainer.persistentStoreDescriptions = [desc]"
+  },
+  "12": {
+    "avoidLabel": "Setting store options after `loadPersistentStores` or resuming once per store",
+    "avoid": "container.loadPersistentStores { _, _ in }\n// Silently ignored — store already loaded!\ncontainer.persistentStoreDescriptions.first?\n  .setOption(true as NSNumber, forKey: NSPersistentHistoryTrackingKey)",
+    "useLabel": "Configure store descriptions first, then load & gate access",
+    "use": "description.setOption(true as NSNumber, forKey: NSPersistentHistoryTrackingKey)\ncontainer.persistentStoreDescriptions = [description]\n// Await completion for every store description before serving reads\ntry await container.loadAllPersistentStores()"
+  },
+  "13": {
+    "avoidLabel": "Configuring `viewContext.mergePolicy` only — background writers crash",
+    "avoid": "container.viewContext.mergePolicy = NSMergeByPropertyObjectTrumpMergePolicy\nlet bg = container.newBackgroundContext() // still NSErrorMergePolicy!",
+    "useLabel": "Override `newBackgroundContext()` in a custom `NSPersistentContainer`",
+    "use": "override func newBackgroundContext() -> NSManagedObjectContext {\n  let ctx = super.newBackgroundContext()\n  ctx.mergePolicy = NSMergeByPropertyObjectTrumpMergePolicy\n  ctx.transactionAuthor = \"MainApp.Background\"\n  return ctx\n}"
+  },
+  "14": {
+    "avoidLabel": "Double-merging saves and leaving `transactionAuthor` unset",
+    "avoid": "viewContext.automaticallyMergesChangesFromParent = true\n// Redundant manual merge causes duplicate work & double UI updates:\nNotificationCenter.default.addObserver(forName: .NSManagedObjectContextDidSave, ...) {\n  viewContext.mergeChanges(fromContextDidSave: $0)\n}",
+    "useLabel": "Enable auto-merge once and name every context + `transactionAuthor`",
+    "use": "viewContext.automaticallyMergesChangesFromParent = true\nviewContext.name = \"ViewContext\"\nviewContext.transactionAuthor = \"MainApp.View\""
+  },
+  "15": {
+    "avoidLabel": "Pinning a query generation on a context that never advances or unpins",
+    "avoid": "let bg = container.newBackgroundContext()\ntry bg.setQueryGenerationFrom(.current)\n// Never unpinned -> SQLite WAL cannot checkpoint and grows unboundedly!",
+    "useLabel": "Pin `viewContext` with auto-merge, or unpin background snapshots when done",
+    "use": "try bg.setQueryGenerationFrom(.current)\ndefer { try? bg.setQueryGenerationFrom(nil) }\n// Or on viewContext paired with automaticallyMergesChangesFromParent = true"
+  },
+  "16": {
+    "avoidLabel": "Saving a child context without saving its parent — edits vanish on quit",
+    "avoid": "let editor = NSManagedObjectContext(.mainQueue)\neditor.parent = viewContext\ntry editor.save() // only pushed to viewContext, NOT written to SQLite!",
+    "useLabel": "Persist through parent (and share App Group tokens across extensions)",
+    "use": "try editor.save()\ntry viewContext.saveIfNeeded()\n// For extensions: App Group URL + Persistent History + .completeUntilFirstUserAuthentication"
+  },
+  "17": {
+    "avoidLabel": "Direct off-queue call compiles in iOS 26 / Swift 6.2+ because context is `Sendable`",
+    "avoid": "func sync(using bg: NSManagedObjectContext) async throws {\n  let items = try bg.fetch(Item.fetchRequest()) // COMPILES in Xcode 26, CRASHES!\n  try bg.save()\n}",
+    "useLabel": "Always route private-queue work through `await context.perform`",
+    "use": "func sync(using bg: NSManagedObjectContext) async throws {\n  try await bg.perform {\n    let items = try bg.fetch(Item.fetchRequest())\n    items.forEach { $0.synced = true }\n    try bg.saveIfNeeded()\n  }\n}"
+  },
+  "18": {
+    "avoidLabel": "Returning `[NSManagedObject]` out of background `perform` or passing temp IDs",
+    "avoid": "func load() async throws -> [Article] {\n  let bg = container.newBackgroundContext()\n  return try await bg.perform { try bg.fetch(Article.fetchRequest()) }\n}",
+    "useLabel": "Hand off permanent `NSManagedObjectID`s (or `Sendable` DTOs) & use `existingObject`",
+    "use": "func loadIDs() async throws -> [NSManagedObjectID] {\n  try await container.performBackgroundTask { ctx in\n    let req = NSFetchRequest<NSManagedObjectID>(entityName: \"Article\")\n    req.resultType = .managedObjectIDResultType\n    return try ctx.fetch(req)\n  }\n}\n// Resolve safely: let obj = try viewContext.existingObject(with: id) as? Article"
+  },
+  "19": {
+    "avoidLabel": "Blocking `@MainActor` with `backgroundContext.performAndWait`",
+    "avoid": "@MainActor func onTap() {\n  // Stalls UI and risks deadlock if background queue hops to main!\n  backgroundContext.performAndWait { importHeavyPayload() }\n}",
+    "useLabel": "Use non-blocking `await context.perform` `[iOS 15+]`",
+    "use": "@MainActor func onTap() {\n  Task {\n    try await backgroundContext.perform(schedule: .enqueued) {\n      try importHeavyPayload()\n    }\n  }\n}"
+  },
+  "20": {
+    "avoidLabel": "Silencing Swift 6 with `@unchecked Sendable` on an `NSManagedObject`",
+    "avoid": "extension Article: @unchecked Sendable {} // hides real data races!",
+    "useLabel": "Keep `NSManagedObject` `nonisolated` (non-Sendable) and pass `Sendable` DTOs",
+    "use": "nonisolated final class Article: NSManagedObject {\n  @NSManaged var title: String?\n}\nstruct ArticleDTO: Sendable, Identifiable {\n  let id: NSManagedObjectID; let title: String\n}"
+  },
+  "21": {
+    "avoidLabel": "Stringly-typed `userInfo` casts or observing `NSManagedObject` messages off-main",
+    "avoid": "NotificationCenter.default.addObserver(forName: .NSPersistentStoreRemoteChange, ...) { n in\n  let token = n.userInfo?[NSPersistentHistoryTokenKey] as? NSPersistentHistoryToken\n}",
+    "useLabel": "Typed `NotificationCenter.AsyncMessage` `[iOS 27+]` (`.remoteChange`, `.eventChanged`)",
+    "use": "let token = NotificationCenter.default.addObserver(\n  of: container.persistentStoreCoordinator, for: .remoteChange\n) { msg in\n  // Strongly typed & Sendable: msg.storeUUID, msg.storeURL, msg.historyToken\n  Task { await historyProcessor.process(upTo: msg.historyToken) }\n}"
+  },
+  "22": {
+    "avoidLabel": "Saving unconditionally inside a loop or shadowing `hasPersistentChangedValues`",
+    "avoid": "for item in items {\n  let row = Article(context: context)\n  row.title = item.title\n  try? context.save() // 1,000 SQLite write transactions!\n}",
+    "useLabel": "Save once per chunk using built-in `hasPersistentChangedValues`",
+    "use": "var hasPersistentChanges: Bool {\n  !insertedObjects.isEmpty || !deletedObjects.isEmpty\n    || updatedObjects.contains(where: \\.hasPersistentChangedValues)\n}\n// Mutate chunk, then: if context.hasPersistentChanges { try context.save() }"
+  },
+  "23": {
+    "avoidLabel": "Swallowing save errors — dirty invalid objects poison every future save",
+    "avoid": "try? viewContext.save()\n// Next unrelated save fails with the same stale validation error!",
+    "useLabel": "Inspect `CocoaError` details and `rollback()` / evict bad edits",
+    "use": "do {\n  try context.saveIfNeeded()\n} catch let error as CocoaError {\n  logger.error(\"Save failed: \\(error.code) \\(error.userInfo)\")\n  context.rollback()\n  throw error\n}"
+  },
+  "24": {
+    "avoidLabel": "KVO setters in `willSave()` and deleting files in `prepareForDeletion()`",
+    "avoid": "override func willSave() {\n  self.updatedAt = Date() // re-dirties object!\n}\noverride func prepareForDeletion() {\n  try? FileManager.default.removeItem(at: attachmentURL) // lost if rolled back!\n}",
+    "useLabel": "`setPrimitiveValue` in lifecycle hooks; remove files only after commit",
+    "use": "override func awakeFromInsert() {\n  super.awakeFromInsert()\n  setPrimitiveValue(Date(), forKey: #keyPath(Article.createdAt))\n}\n// Record pending attachment URLs and delete only after context.save() succeeds"
+  },
+  "25": {
+    "avoidLabel": "Running a batch delete without merging into live contexts",
+    "avoid": "let req = NSBatchDeleteRequest(fetchRequest: Article.fetchRequest())\ntry viewContext.execute(req) // blocks UI & in-memory contexts stay stale!",
+    "useLabel": "Run on background context and merge object IDs (or use Persistent History)",
+    "use": "let req = NSBatchDeleteRequest(fetchRequest: Article.fetchRequest())\nreq.resultType = .resultTypeObjectIDs\nif let res = try bg.execute(req) as? NSBatchDeleteResult,\n   let ids = res.result as? [NSManagedObjectID] {\n  NSManagedObjectContext.mergeChanges(\n    fromRemoteContextSave: [NSDeletedObjectsKey: ids], into: [viewContext]\n  )\n}"
+  },
+  "26": {
+    "avoidLabel": "Filtering out batch author or purging CloudKit / extension history too early",
+    "avoid": "// Drops batch UI updates when batch also uses \"MainApp\"!\nfetch.predicate = NSPredicate(format: \"author != %@\", \"MainApp\")\n// Purging with only main app's token breaks Share Extension & CloudKit export!",
+    "useLabel": "Persist token after merge, distinct batch author, purge before oldest target token",
+    "use": "// 1. Give batch ops author = \"MainApp.Batch\"\n// 2. Merge transactions into viewContext, THEN persist lastToken\n// 3. Purge only before min(targetTokens) — never blindly on CloudKit stores"
+  },
+  "27": {
+    "avoidLabel": "Accessing relationships in a loop fires N+1 SQLite fault queries",
+    "avoid": "let articles = try context.fetch(Article.fetchRequest())\nfor article in articles {\n  print(article.category?.name ?? \"\") // 1 SQLite query per article!\n}",
+    "useLabel": "Prefetch needed relationships & replace fetch loops with `IN %@`",
+    "use": "let request = Article.fetchRequest()\nrequest.relationshipKeyPathsForPrefetching = [\"category\"]\nlet articles = try context.fetch(request) // 2 constant queries total"
+  },
+  "28": {
+    "avoidLabel": "Hydrating thousands of `NSManagedObject`s just to count or sum",
+    "avoid": "let unread = try context.fetch(unreadRequest).count\nlet totalViews = try context.fetch(allRequest).reduce(0) { $0 + $1.views }",
+    "useLabel": "Use `context.count(for:)` and `NSExpressionDescription` in SQLite",
+    "use": "let unread = try context.count(for: unreadRequest)\n// Aggregates: resultType = .dictionaryResultType + NSExpressionDescription(@sum)"
+  },
+  "29": {
+    "avoidLabel": "Unbounded fetch and accumulating 10,000 inserted objects in RAM",
+    "avoid": "for item in tenThousandItems {\n  let a = Article(context: bg); a.apply(item)\n} // Unbounded memory growth!\ntry bg.save()",
+    "useLabel": "Set `fetchBatchSize` on lists; chunk imports with `autoreleasepool` + `reset()`",
+    "use": "request.fetchBatchSize = 25\nfor chunk in tenThousandItems.chunked(into: 500) {\n  try autoreleasepool {\n    chunk.forEach { Article(context: bg).apply($0) }\n    try bg.saveIfNeeded(); bg.reset()\n  }\n}"
+  },
+  "30": {
+    "avoidLabel": "Interpolated predicate, unindexed `CONTAINS[cd]`, and mutable FRC `cacheName`",
+    "avoid": "req.predicate = NSPredicate(format: \"name CONTAINS[cd] '\\(query)'\")\nlet frc = NSFetchedResultsController(..., cacheName: \"DynamicCache\")",
+    "useLabel": "Bound `%@`, indexed `canonical:` derived prefix search, and `cacheName: nil`",
+    "use": "// .xcdatamodel: indexed derived attribute searchName = canonical:(name)\nreq.predicate = NSPredicate(format: \"searchName BEGINSWITH %@\", foldedQuery)\nlet frc = NSFetchedResultsController(..., cacheName: nil)"
+  }
+}

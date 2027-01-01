@@ -1,0 +1,18 @@
+{
+  "name": "coredatadeslop",
+  "owner": {
+    "name": "Nuno Vieira",
+    "url": "https://github.com/nuno-vieira"
+  },
+  "plugins": [
+    {
+      "name": "coredatadeslop",
+      "description": "Audit and design Core Data & SwiftData models, stacks, Swift 6 concurrency, migrations, batch pipelines, and queries (iOS 14–27).",
+      "version": "1.0.0",
+      "source": "./",
+      "skills": [
+        "./skills/coredatadeslop"
+      ]
+    }
+  ]
+}

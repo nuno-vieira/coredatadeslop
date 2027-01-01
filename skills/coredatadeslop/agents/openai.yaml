@@ -1,0 +1,4 @@
+interface:
+  display_name: "Core Data Deslop (coredatadeslop.com)"
+  short_description: "Audit and design Core Data & SwiftData models, stacks, Swift 6 concurrency, migrations, and queries (iOS 14–27)"
+  default_prompt: "Use $coredatadeslop to audit this Core Data or SwiftData diff, or design these entities, migrations, concurrency boundaries, and fetch requests."
