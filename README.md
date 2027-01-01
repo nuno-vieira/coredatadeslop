@@ -2,7 +2,7 @@
 
 The 30 commandments of Core Data & SwiftData modeling, Swift 6 concurrency, safe migrations, and fast queries — covering Apple persistence APIs through **iOS 27 / macOS 27** and **Swift 6.2+**.
 
-[Website](https://nuno-vieira.github.io/coredatadeslop/) · [Install](#install) · [Rules](#rules) · [Supported stacks](#supported-stacks)
+[Website](https://coredatadeslop.com/) · [Install](#install) · [Rules](#rules) · [Supported stacks](#supported-stacks)
 
 ---
 

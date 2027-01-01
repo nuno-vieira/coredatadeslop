@@ -1126,7 +1126,7 @@ function build() {
     { id: "skills", label: "npx skills", cmd: "npx skills add nuno-vieira/coredatadeslop" },
     { id: "claude", label: "Claude Code", cmd: "/plugin install coredatadeslop --marketplace nuno-vieira/coredatadeslop" },
     { id: "degit", label: "degit", cmd: "npx degit nuno-vieira/coredatadeslop/skills/coredatadeslop .agents/skills/coredatadeslop" },
-    { id: "prompt", label: "Prompt URL", cmd: "Audit our Core Data & SwiftData layer with https://nuno-vieira.github.io/coredatadeslop/index.md" },
+    { id: "prompt", label: "Prompt URL", cmd: "Audit our Core Data & SwiftData layer with https://coredatadeslop.com/index.md" },
   ];
 
   const promptSamples = [
