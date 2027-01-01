@@ -108,7 +108,7 @@ Declare Fetch Indexes in `.xcdatamodel` for attributes frequently used in `WHERE
 
 ### Index-usable predicates
 
-- **String search:** `name CONTAINS[cd] %@` forces a full table scan in SQLite. For prefix search on large tables, add a derived attribute `searchName = canonical:(name)`, index `searchName`, and query `searchName BEGINSWITH %@` with a pre-folded search term (`.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)`). For full-text search, use `NSCoreDataCoreSpotlightDelegate` or SQLite FTS.
+- **String search:** `name CONTAINS[cd] %@` forces a full table scan in SQLite. For prefix search on large tables, add a derived attribute `searchName = canonical:(name)`, index `searchName`, and query **`searchName BEGINSWITH[n] %@`** with a pre-folded search term (`.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)`). Plain `BEGINSWITH` compiles to `NSCoreDataStringSearch(...)` and scans every row; the `[n]` (normalized/binary) modifier emits `>= ? AND < ?` so SQLite can actually use the B-tree index! For full-text search, use `NSCoreDataCoreSpotlightDelegate` or SQLite FTS.
 - **Half-open date ranges:** Write `createdAt >= %@ AND createdAt < %@` rather than `BETWEEN` to avoid double-counting boundary timestamps.
 - **Predicate safety:** Never interpolate user input into `NSPredicate(format: "name == '\(userInput)'")` (format-string injection / crash on `%`, `'`, `\`); always bind values with `%@` and keypaths with `%K`.
 - **Compound predicates:** Put the cheapest, most selective indexed predicate first inside `NSCompoundPredicate(andPredicateWithSubpredicates:)`, and prefer avoiding `SUBQUERY` or `OR` across unindexed branches when a simpler indexed fetch works.

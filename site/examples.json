@@ -18,10 +18,10 @@
     "use": "<!-- .xcdatamodel -->\n<relationship name=\"invoices\" destinationEntity=\"Invoice\"\n  inverseName=\"customer\" inverseEntity=\"Invoice\"\n  deletionRule=\"Deny\"/>"
   },
   "4": {
-    "avoidLabel": "Unique constraint on entity while background context keeps `NSErrorMergePolicy`",
-    "avoid": "let bg = container.newBackgroundContext()\n// Default NSErrorMergePolicy crashes with\n// CocoaError.managedObjectConstraintMerge (133021)",
-    "useLabel": "Match merge policy to writer intent on every context",
-    "use": "// Server-sync upsert writer: incoming values win\nbg.mergePolicy = NSMergeByPropertyObjectTrumpMergePolicy\n// Read-mostly keep-existing writer:\nviewContext.mergePolicy = NSMergeByPropertyStoreTrumpMergePolicy"
+    "avoidLabel": "Unique constraint on entity while background context keeps `NSMergePolicy.error`",
+    "avoid": "let bg = container.newBackgroundContext()\n// Default NSMergePolicy.error crashes with\n// CocoaError.managedObjectConstraintMerge (133021)",
+    "useLabel": "Use Swift 6-safe `NSMergePolicy.*` static properties on every writer",
+    "use": "// Server-sync upsert writer: incoming values win\nbg.mergePolicy = NSMergePolicy.mergeByPropertyObjectTrump\n// Read-mostly keep-existing writer:\nviewContext.mergePolicy = NSMergePolicy.mergeByPropertyStoreTrump"
   },
   "5": {
     "avoidLabel": "Default insecure `NSKeyedUnarchiveFromData` and inline media blobs",
@@ -73,9 +73,9 @@
   },
   "13": {
     "avoidLabel": "Configuring `viewContext.mergePolicy` only — background writers crash",
-    "avoid": "container.viewContext.mergePolicy = NSMergeByPropertyObjectTrumpMergePolicy\nlet bg = container.newBackgroundContext() // still NSErrorMergePolicy!",
-    "useLabel": "Override `newBackgroundContext()` in a custom `NSPersistentContainer`",
-    "use": "override func newBackgroundContext() -> NSManagedObjectContext {\n  let ctx = super.newBackgroundContext()\n  ctx.mergePolicy = NSMergeByPropertyObjectTrumpMergePolicy\n  ctx.transactionAuthor = \"MainApp.Background\"\n  return ctx\n}"
+    "avoid": "container.viewContext.mergePolicy = NSMergePolicy.mergeByPropertyObjectTrump\nlet bg = container.newBackgroundContext() // still NSMergePolicy.error!",
+    "useLabel": "Override `newBackgroundContext()` in a `nonisolated` container subclass",
+    "use": "nonisolated final class AppContainer: NSPersistentContainer, @unchecked Sendable {\n  override func newBackgroundContext() -> NSManagedObjectContext {\n    let ctx = super.newBackgroundContext()\n    ctx.mergePolicy = NSMergePolicy.mergeByPropertyObjectTrump\n    ctx.transactionAuthor = \"MainApp.Background\"\n    return ctx\n  }\n}"
   },
   "14": {
     "avoidLabel": "Double-merging saves and leaving `transactionAuthor` unset",
@@ -174,9 +174,9 @@
     "use": "request.fetchBatchSize = 25\nfor chunk in tenThousandItems.chunked(into: 500) {\n  try autoreleasepool {\n    chunk.forEach { Article(context: bg).apply($0) }\n    try bg.saveIfNeeded(); bg.reset()\n  }\n}"
   },
   "30": {
-    "avoidLabel": "Interpolated predicate, unindexed `CONTAINS[cd]`, and mutable FRC `cacheName`",
+    "avoidLabel": "Interpolated predicate, unindexed `CONTAINS[cd]` / plain `BEGINSWITH`, mutable FRC cache",
     "avoid": "req.predicate = NSPredicate(format: \"name CONTAINS[cd] '\\(query)'\")\nlet frc = NSFetchedResultsController(..., cacheName: \"DynamicCache\")",
-    "useLabel": "Bound `%@`, indexed `canonical:` derived prefix search, and `cacheName: nil`",
-    "use": "// .xcdatamodel: indexed derived attribute searchName = canonical:(name)\nreq.predicate = NSPredicate(format: \"searchName BEGINSWITH %@\", foldedQuery)\nlet frc = NSFetchedResultsController(..., cacheName: nil)"
+    "useLabel": "Bound `%@`, indexed `canonical:` derived prefix with `BEGINSWITH[n]`, `cacheName: nil`",
+    "use": "// .xcdatamodel: indexed derived attribute searchName = canonical:(name)\nreq.predicate = NSPredicate(format: \"searchName BEGINSWITH[n] %@\", foldedQuery)\nlet frc = NSFetchedResultsController(..., cacheName: nil)"
   }
 }

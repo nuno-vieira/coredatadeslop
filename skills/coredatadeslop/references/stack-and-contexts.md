@@ -15,14 +15,14 @@ A clean Core Data stack makes the safe path the default for every caller: every 
 Configure `persistentStoreDescriptions` **before** calling `loadPersistentStores`. Options set afterward are silently ignored.
 
 ```swift
-final class AppPersistentContainer: NSPersistentContainer, @unchecked Sendable {
-    // NSPersistentContainer is already Sendable in CoreData headers; subclassing inherits it cleanly
-    // when no mutable unsynchronized stored properties are added.
+// Mark `nonisolated` so overrides still compile cleanly under Swift 6.2 `-default-isolation MainActor`.
+nonisolated final class AppPersistentContainer: NSPersistentContainer, @unchecked Sendable {
+    // Also applies automatically to `performBackgroundTask`, which delegates to `newBackgroundContext()`.
     override func newBackgroundContext() -> NSManagedObjectContext {
         let context = super.newBackgroundContext()
         context.name = "AppBackgroundContext"
         context.transactionAuthor = "MainApp.Background"
-        context.mergePolicy = NSMergeByPropertyObjectTrumpMergePolicy
+        context.mergePolicy = NSMergePolicy.mergeByPropertyObjectTrump
         context.automaticallyMergesChangesFromParent = false // opt-in for long-lived contexts only
         return context
     }
@@ -34,7 +34,19 @@ final class AppPersistentContainer: NSPersistentContainer, @unchecked Sendable {
 `loadPersistentStores(completionHandler:)` is marked `NS_SWIFT_DISABLE_ASYNC` in Apple's SDK because the completion handler is invoked **once per store description**!
 
 ```swift
-// Bad: crashes with continuation-resumed-twice if container has > 1 store description!
+// Bad: unguarded continuation crashes with "continuation resumed more than once" if container has > 1 store description!
+extension NSPersistentContainer {
+    func loadUnsafe() async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            self.loadPersistentStores { _, error in
+                if let error { continuation.resume(throwing: error) }
+                else { continuation.resume() }
+            }
+        }
+    }
+}
+
+// Good (single-store): assert exactly one store description before bridging to a single continuation
 extension NSPersistentContainer {
     func loadSingleStore() async throws {
         precondition(persistentStoreDescriptions.count == 1)
@@ -53,23 +65,23 @@ extension NSPersistentContainer {
 
 - **Multi-store warning:** If `persistentStoreDescriptions.count > 1`, `loadPersistentStores` calls the completion handler once **per description**; count remaining completions (or iterate `addPersistentStore(with:)` per description) before resuming a continuation!
 - **Wait before serving reads:** Never execute fetches on `viewContext` before `loadPersistentStores` completes (unless `description.shouldAddStoreAsynchronously == false`, the default — even then, check `error` before exposing the container).
-- **Find:** `setOption(... forKey:)` called *after* `loadPersistentStores`; `withCheckedThrowingContinuation` wrapping `loadPersistentStores` on a multi-store container; `NSPersistentContainer` configured inline inside `AppDelegate` with no DI seam for testing.
+- **Find:** `setOption(... forKey:)` called *after* `loadPersistentStores`; `withCheckedThrowingContinuation` wrapping `loadPersistentStores` without guarding `persistentStoreDescriptions.count == 1` on a multi-store container; `NSPersistentContainer` configured inline inside `AppDelegate` with no DI seam for testing.
 - **Clear:** Single-store containers with `shouldAddStoreAsynchronously == false` that verify `persistentStoreDescriptions.count == 1` and handle errors before passing the stack to UI.
 
 ## Consistent merge policies across all contexts (#13)
 
-`container.newBackgroundContext()` and `container.performBackgroundTask` create contexts with `NSErrorMergePolicy` by default. Setting `viewContext.mergePolicy` does **not** inherit to background contexts.
+`container.newBackgroundContext()` (which `container.performBackgroundTask` also calls internally) creates contexts with `NSMergePolicy.error` by default. Setting `viewContext.mergePolicy` does **not** inherit to background contexts. Always use the Swift 6-safe `NSMergePolicy.*` static properties — legacy global `var` constants like `NSMergeByPropertyObjectTrumpMergePolicy` fail Swift 6 strict concurrency.
 
-| Merge policy | Behavior on conflict | Best for |
+| Merge policy (Swift 6 safe) | Behavior on conflict | Best for |
 | --- | --- | --- |
-| `NSMergeByPropertyObjectTrumpMergePolicy` | In-memory property changes win over store | Server-sync imports, user-edit upserts, unique-constraint upserts |
-| `NSMergeByPropertyStoreTrumpMergePolicy` | Existing store values win over in-memory | Keeping existing store data when importing supplemental/lower-priority facts |
-| `NSOverwriteMergePolicy` | Whole in-memory object replaces whole store row | Full-row authoritative replacement (risks clobbering concurrent edits to other columns) |
-| `NSRollbackMergePolicy` | Discard in-memory changes, keep store | Speculative/cache-only contexts |
-| `NSErrorMergePolicy` (default) | Throws `NSMergeConflict` / `managedObjectConstraintMerge` | Explicit custom conflict resolution |
+| `NSMergePolicy.mergeByPropertyObjectTrump` | In-memory property changes win over store | Server-sync imports, user-edit upserts, unique-constraint upserts |
+| `NSMergePolicy.mergeByPropertyStoreTrump` | Existing store values win over in-memory | Keeping existing store data when importing supplemental/lower-priority facts |
+| `NSMergePolicy.overwrite` | Whole in-memory object replaces whole store row | Full-row authoritative replacement (risks clobbering concurrent edits to other columns) |
+| `NSMergePolicy.rollback` | Discard in-memory changes, keep store | Speculative/cache-only contexts |
+| `NSMergePolicy.error` (default) | Throws `NSMergeConflict` / `managedObjectConstraintMerge` | Explicit custom conflict resolution |
 
-- **Find:** `viewContext.mergePolicy = ...` without a matching override in `newBackgroundContext()` or inside `performBackgroundTask { context in ... }`; `NSOverwriteMergePolicy` used where two writers touch different columns of the same entity.
-- **Clear:** Custom `NSPersistentContainer` subclass overriding `newBackgroundContext()` and routing background work through a wrapper that sets `mergePolicy`.
+- **Find:** `viewContext.mergePolicy = ...` without a matching override in `newBackgroundContext()`; legacy global `NSMergeByPropertyObjectTrumpMergePolicy` / `NSErrorMergePolicy` `var`s in Swift 6 targets; `NSMergePolicy.overwrite` used where two writers touch different columns of the same entity.
+- **Clear:** Custom `nonisolated` `NSPersistentContainer` subclass overriding `newBackgroundContext()` (which automatically covers `performBackgroundTask` too).
 
 ## Change merging, context naming, and transaction authors (#14)
 

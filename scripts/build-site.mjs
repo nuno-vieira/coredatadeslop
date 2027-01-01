@@ -114,7 +114,7 @@ const APPLE_TYPES = new Set([
   "NSStagedMigrationManager", "NSCustomMigrationStage", "NSLightweightMigrationStage",
   "NSMappingModel", "NSCompositeAttributeDescription", "NSExpressionDescription",
   "NSExpression", "NSSecureUnarchiveFromDataTransformer", "ValueTransformer",
-  "NSPredicate", "NSSortDescriptor", "NotificationCenter", "CocoaError",
+  "NSMergePolicy", "NSPredicate", "NSSortDescriptor", "NotificationCenter", "CocoaError",
   "ModelContainer", "ModelContext", "PersistentIdentifier", "FetchDescriptor",
   "HistoryDescriptor", "ResultsObserver", "HistoryObserver", "SchemaMigrationPlan",
   "VersionedSchema", "Date", "String", "Int", "Int32", "Int64", "Double", "Bool",
@@ -1124,7 +1124,7 @@ function build() {
 
   const installTabs = [
     { id: "skills", label: "npx skills", cmd: "npx skills add nuno-vieira/coredatadeslop" },
-    { id: "claude", label: "Claude Code", cmd: "/plugin install coredatadeslop --marketplace nuno-vieira/coredatadeslop" },
+    { id: "claude", label: "Claude Code", cmd: "/plugin marketplace add nuno-vieira/coredatadeslop && /plugin install coredatadeslop@coredatadeslop" },
     { id: "degit", label: "degit", cmd: "npx degit nuno-vieira/coredatadeslop/skills/coredatadeslop .agents/skills/coredatadeslop" },
     { id: "prompt", label: "Prompt URL", cmd: "Audit our Core Data & SwiftData layer with https://coredatadeslop.com/index.md" },
   ];

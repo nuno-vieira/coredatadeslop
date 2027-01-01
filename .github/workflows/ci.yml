@@ -1,4 +1,4 @@
-name: Validate and Deploy Pages
+name: Validate and Deploy
 
 on:
   push:
@@ -36,9 +36,16 @@ jobs:
         with:
           path: dist
 
+  verify-swift:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and run Swift 6 Core Data & SwiftData verification suite
+        run: bash scripts/verify-swift.sh
+
   deploy:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    needs: validate-and-build
+    needs: [validate-and-build, verify-swift]
     runs-on: ubuntu-latest
     environment:
       name: github-pages

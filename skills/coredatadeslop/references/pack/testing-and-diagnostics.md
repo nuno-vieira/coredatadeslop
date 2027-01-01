@@ -9,7 +9,9 @@ Loading `.momd` twice in one test process registers two `NSEntityDescription` in
 
 ```swift
 extension NSManagedObjectModel {
-    static let sharedAppModel: NSManagedObjectModel = {
+    // Safe as `nonisolated(unsafe)` in Swift 6 because the loaded `.momd` is never mutated
+    // after initialization (Core Data freezes it once attached to a coordinator).
+    nonisolated(unsafe) static let sharedAppModel: NSManagedObjectModel = {
         guard let url = Bundle(for: AppPersistentContainer.self)
             .url(forResource: "DataModel", withExtension: "momd"),
               let model = NSManagedObjectModel(contentsOf: url) else {
@@ -24,11 +26,11 @@ Always pass `managedObjectModel: .sharedAppModel` into every test `NSPersistentC
 
 ## SQLite Store Parity in Tests (#11)
 
-| Test store setup | Speed | Supports SQLite constraints, batch ops, history, query generations? | Persists across reopen (for migration tests)? |
-| --- | --- | --- | --- |
-| `NSSQLiteStoreType` at `/dev/null` | Very fast (RAM-backed SQLite) | **Yes** | No |
-| `NSSQLiteStoreType` at unique temp directory URL | Fast | **Yes** | **Yes** (required for migrations & multi-coordinator tests) |
-| `NSInMemoryStoreType` | Fast | **No** — skips SQLite engine completely | No |
+| Test store setup | Speed | SQLite constraints, batch ops, history? | Query generations? | Persists across reopen (migrations)? |
+| --- | --- | --- | --- | --- |
+| `NSSQLiteStoreType` at `/dev/null` | Very fast (RAM-backed SQLite) | **Yes** | **No** — throws uncatchable `NSInternalInconsistencyException` on first save/fetch | No |
+| `NSSQLiteStoreType` at unique temp directory URL | Fast | **Yes** | **Yes** | **Yes** (required for migrations, query generations, & multi-coordinator tests) |
+| `NSInMemoryStoreType` | Fast | **No** — skips SQLite engine completely | **No** | No |
 
 ```swift
 // Good: fast isolated SQLite test container (full SQLite semantics, zero disk cleanup)

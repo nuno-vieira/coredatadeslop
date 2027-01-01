@@ -17,7 +17,8 @@ npx skills add nuno-vieira/coredatadeslop
 In Claude Code:
 
 ```text
-/plugin install coredatadeslop --marketplace nuno-vieira/coredatadeslop
+/plugin marketplace add nuno-vieira/coredatadeslop
+/plugin install coredatadeslop@coredatadeslop
 ```
 
 With `degit`:

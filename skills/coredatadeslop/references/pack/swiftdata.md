@@ -37,7 +37,7 @@ SwiftData `#Predicate` supports only a subset of Swift. Several expressions **co
 // BAD: compiles cleanly, CRASHES at runtime!
 #Predicate<Movie> { $0.cast.isEmpty == false }
 #Predicate<Movie> { $0.name.contains(/Titanic/) }        // regex literals crash
-#Predicate<Movie> { $0.computedDisplayTitle == "Dune" }  // computed / @Transient / Codable struct fields crash
+#Predicate<Movie> { $0.computedDisplayTitle == "Dune" }  // computed / @Transient / opaque @Attribute(.codable) blobs crash
 
 // GOOD: supported SQLite-translatable predicates
 #Predicate<Movie> { !$0.cast.isEmpty }
@@ -46,7 +46,7 @@ SwiftData `#Predicate` supports only a subset of Swift. Several expressions **co
 ```
 
 - **String matching:** Use `localizedStandardContains(_:)` for case/diacritic-insensitive search (never `lowercased().contains(...)`) and `starts(with:)` instead of `hasPrefix(_:)`.
-- **Unsupported operations (won't compile or fail translation):** `String.hasPrefix`, `String.hasSuffix`, `String.lowercased()`, `Sequence.map`, `Sequence.reduce`, `Sequence.count(where:)`, `Collection.first`, regex literals, custom operators, computed properties, `@Transient` properties, and nested fields inside custom `Codable` structs.
+- **Unsupported operations (won't compile or fail translation):** `String.hasPrefix`, `String.hasSuffix`, `String.lowercased()`, `Sequence.map`, `Sequence.reduce`, `Sequence.count(where:)`, `Collection.first`, regex literals, custom operators, computed properties, `@Transient` properties, and opaque `@Attribute(.codable)` `[iOS 27+]` blobs. *(Note: plain nested `Codable` struct properties can work in `#Predicate` on newer OSes such as iOS 26–27 / macOS 27 when SwiftData expands them into SQLite columns, but may fail on older iOS 17–18 runtimes or complex/collection payloads — test on your minimum deployment target!)*
 - **Dynamic & compound filters `[iOS 27+]`:** Use `Predicate(all:)` / `Predicate(any:)` (or `predicate.evaluate($0)` on iOS 17–26) instead of fetching the whole table and filtering in SwiftUI `body`.
 
 ## `@Model` Class Inheritance (`[iOS 26+]`)
@@ -101,14 +101,16 @@ When a `ModelConfiguration` syncs via CloudKit:
 ### The `@ModelActor` Main-Thread Trap
 
 ```swift
-// Bad: initializing a @ModelActor on @MainActor pins its DefaultSerialModelExecutor to MainActor!
+// Bad: initializing a @ModelActor on @MainActor (or in a plain `nonisolated async` function under
+// Swift 6.2 Approachable Concurrency / `NonisolatedNonsendingByDefault`) runs on the main thread!
 @MainActor
 func startImport(container: ModelContainer) async throws {
     let importer = ArticleImporter(modelContainer: container) // Runs on main thread!
     try await importer.importBatch(items)
 }
 
-// Good: create the @ModelActor off the main actor (e.g. inside a nonisolated async factory)
+// Good (Swift 6.2+): mark the entry point `@concurrent` (or use `Task.detached` on older toolchains)
+// so BOTH actor initialization AND the call execute off @MainActor!
 @ModelActor
 actor ArticleImporter {
     func importBatch(_ items: [ArticleDTO]) throws {
@@ -119,8 +121,10 @@ actor ArticleImporter {
     }
 }
 
-nonisolated func makeBackgroundImporter(container: ModelContainer) async -> ArticleImporter {
-    ArticleImporter(modelContainer: container)
+@concurrent
+func runBackgroundImport(container: ModelContainer, items: [ArticleDTO]) async throws {
+    let importer = ArticleImporter(modelContainer: container)
+    try await importer.importBatch(items)
 }
 ```
 
@@ -157,5 +161,5 @@ When running Core Data and SwiftData side by side on the **same SQLite store**:
 - Bridge cross-stack identity with a dedicated domain `UUID` attribute — `NSManagedObjectID` and `PersistentIdentifier` are **not** interchangeable.
 - Propagate cross-stack writes via Persistent History Tracking (`NSPersistentHistoryTrackingKey` + `HistoryDescriptor` / `HistoryObserver`).
 
-- **Find:** `#Predicate` using `.isEmpty == false`, regex literals, `hasPrefix`/`hasSuffix`/`lowercased()`, computed/`@Transient`/`Codable`-struct properties; `@Model` property named `description` or with `didSet`/`willSet`; multiple `#Unique` macros on one model; `@Relationship(inverse:)` declared on both sides; `@Query` outside a SwiftUI `View`; `@Model` subclass omitted from `Schema([...])` or missing `@available(iOS 26, *)`; unsaved temporary `persistentModelID` handed across actors; `@ModelActor` constructed on `@MainActor`; `@Model` objects crossing actor boundaries; `fetch(descriptor).count` instead of `fetchCount`; `#Unique`, non-optional relationships, or non-defaulted required properties on a CloudKit-synced SwiftData schema; shipped `VersionedSchema` edited in place; obsolete instance `model.makeManagedObjectModel(for:mergedWith:)`; `@Attribute(.codable)` on columns filtered in Swift after fetching the whole table.
-- **Clear:** `@ModelActor` instantiated off-main, saved `PersistentIdentifier` or `Sendable` DTO handoff, `!$0.rel.isEmpty` / `localizedStandardContains` / `starts(with:)` predicates, `fetchCount` for counts, explicit single-sided `@Relationship(deleteRule:inverse:)`, and both base + child `@Model` types listed in `Schema`.
+- **Find:** `#Predicate` using `.isEmpty == false`, regex literals, `hasPrefix`/`hasSuffix`/`lowercased()`, computed/`@Transient`/opaque `@Attribute(.codable)` properties; `@Model` property named `description` or with `didSet`/`willSet`; multiple `#Unique` macros on one model; `@Relationship(inverse:)` declared on both sides; `@Query` outside a SwiftUI `View`; `@Model` subclass omitted from `Schema([...])` or missing `@available(iOS 26, *)`; unsaved temporary `persistentModelID` handed across actors; `@ModelActor` constructed or called from `@MainActor` (or a plain `nonisolated async` helper under `NonisolatedNonsendingByDefault`); `@Model` objects crossing actor boundaries; `fetch(descriptor).count` instead of `fetchCount`; `#Unique`, non-optional relationships, or non-defaulted required properties on a CloudKit-synced SwiftData schema; shipped `VersionedSchema` edited in place; obsolete instance `model.makeManagedObjectModel(for:mergedWith:)`; `@Attribute(.codable)` on columns filtered in Swift after fetching the whole table.
+- **Clear:** `@ModelActor` created and invoked inside a `@concurrent` function (or `Task.detached`), saved `PersistentIdentifier` or `Sendable` DTO handoff, `!$0.rel.isEmpty` / `localizedStandardContains` / `starts(with:)` predicates, `fetchCount` for counts, explicit single-sided `@Relationship(deleteRule:inverse:)`, and both base + child `@Model` types listed in `Schema`.

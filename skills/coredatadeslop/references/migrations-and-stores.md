@@ -64,7 +64,9 @@ backfillStage.willMigrateHandler = { migrationManager, _ in
     }
 }
 
-let lightweightTail = NSLightweightMigrationStage([v2Model.versionChecksum, v3Model.versionChecksum])
+// Each model checksum may appear in ONLY ONE stage — do NOT repeat v2Model.versionChecksum here,
+// or NSStagedMigrationManager throws NSInvalidArgumentException ("Duplicate version checksums across stages detected.")!
+let lightweightTail = NSLightweightMigrationStage([v3Model.versionChecksum])
 let migrationManager = NSStagedMigrationManager([backfillStage, lightweightTail])
 
 description.setOption(

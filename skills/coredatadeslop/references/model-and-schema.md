@@ -99,23 +99,24 @@ Every Core Data relationship needs a deliberate inverse and delete rule in `.xcd
 Uniqueness constraints (`uniquenessConstraints` in `.xcdatamodel`) enforce deduplication in SQLite (`UNIQUE`), including compound constraints like `["channelId", "messageId"]`.
 
 ```swift
-// Bad: unique constraint declared on entity, but context keeps default NSErrorMergePolicy
+// Bad: unique constraint declared on entity, but context keeps default NSMergePolicy.error
 let bg = container.newBackgroundContext()
 // Saving a duplicate throws CocoaError.managedObjectConstraintMerge (133021)
 
-// Good: pick merge policy matching writer semantics
+// Good: pick Swift 6-safe NSMergePolicy.* static property matching writer semantics
+// (Legacy global `var` constants like NSMergeByPropertyObjectTrumpMergePolicy fail in Swift 6!)
 // Upsert / server-sync writer: incoming properties replace stored ones
-bg.mergePolicy = NSMergeByPropertyObjectTrumpMergePolicy
+bg.mergePolicy = NSMergePolicy.mergeByPropertyObjectTrump
 
 // Read-mostly or keep-existing-record writer: store values win
-viewContext.mergePolicy = NSMergeByPropertyStoreTrumpMergePolicy
+viewContext.mergePolicy = NSMergePolicy.mergeByPropertyStoreTrump
 ```
 
-- **Direction matters:** `NSMergeByPropertyStoreTrumpMergePolicy` discards incoming conflicting property values in favor of what is already in SQLite; `NSMergeByPropertyObjectTrumpMergePolicy` overwrites stored values with the new object's properties (what server-sync upserts almost always want).
+- **Direction matters:** `NSMergePolicy.mergeByPropertyStoreTrump` discards incoming conflicting property values in favor of what is already in SQLite; `NSMergePolicy.mergeByPropertyObjectTrump` overwrites stored values with the new object's properties (what server-sync upserts almost always want).
 - **CloudKit conflict:** Unique constraints are **unsupported** in `NSPersistentCloudKitContainer` configurations. Deduplicate CloudKit records asynchronously via Persistent History or deterministic IDs instead ([pack/cloudkit.md](pack/cloudkit.md)).
 - **SQLite NULL behavior:** A unique constraint on nullable attributes allows multiple `NULL` rows in SQLite. Make constrained attributes non-optional (or enforce non-nil in validation).
-- **Find:** `uniquenessConstraints` in `.xcdatamodel/contents` while any writer context leaves `mergePolicy` unset (defaults to `NSErrorMergePolicy`), uses `StoreTrump` on a sync upsert context, or lives in a `usedWithCloudKit="YES"` configuration.
-- **Clear:** Contexts that intentionally use `NSErrorMergePolicy` and catch `CocoaError.managedObjectConstraintMerge` (`error.persistentStoreSaveConflicts`) to resolve conflicts explicitly.
+- **Find:** `uniquenessConstraints` in `.xcdatamodel/contents` while any writer context leaves `mergePolicy` unset (defaults to `NSMergePolicy.error`), uses `mergeByPropertyStoreTrump` on a sync upsert context, or lives in a `usedWithCloudKit="YES"` configuration.
+- **Clear:** Contexts that intentionally use `NSMergePolicy.error` and catch `CocoaError.managedObjectConstraintMerge` (`error.persistentStoreSaveConflicts`) to resolve conflicts explicitly.
 
 ## `NSSecureCoding` transformables and binary blobs (#5)
 
