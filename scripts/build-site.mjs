@@ -100,34 +100,284 @@ function inlineMd(str) {
 
 const SWIFT_KEYWORDS = new Set([
   "import", "class", "final", "struct", "enum", "actor", "protocol", "extension",
-  "func", "init", "deinit", "let", "var", "override", "static", "private", "public",
-  "internal", "fileprivate", "open", "nonisolated", "isolated", "async", "await",
-  "try", "throw", "throws", "rethrows", "catch", "do", "if", "else", "guard",
-  "for", "in", "while", "repeat", "switch", "case", "default", "return", "defer",
-  "where", "as", "is", "nil", "true", "false", "self", "Self", "super", "some",
-  "any", "weak", "unowned", "inout", "mutating", "consuming", "borrowing",
+  "typealias", "associatedtype", "func", "init", "deinit", "subscript", "let", "var",
+  "override", "static", "private", "public", "internal", "fileprivate", "open", "package",
+  "nonisolated", "isolated", "sending", "async", "await", "try", "throw", "throws",
+  "rethrows", "catch", "do", "if", "else", "guard", "for", "in", "while", "repeat",
+  "switch", "case", "default", "break", "continue", "fallthrough", "return", "defer",
+  "where", "as", "is", "nil", "true", "false", "self", "Self", "super", "some", "any",
+  "weak", "unowned", "inout", "mutating", "nonmutating", "consuming", "borrowing",
+  "convenience", "required", "lazy", "indirect", "willSet", "didSet", "get", "set",
+  "operator", "prefix", "postfix", "infix", "precedencegroup",
 ]);
 
-const APPLE_TYPES = new Set([
-  "NSManagedObject", "NSManagedObjectContext", "NSManagedObjectID",
-  "NSManagedObjectModel", "NSManagedObjectModelReference", "NSPersistentContainer",
-  "NSPersistentCloudKitContainer", "NSPersistentStoreCoordinator",
-  "NSPersistentStoreDescription", "NSPersistentHistoryToken",
-  "NSPersistentHistoryTransaction", "NSPersistentHistoryChangeRequest",
-  "NSFetchRequest", "NSFetchedResultsController", "NSBatchInsertRequest",
-  "NSBatchUpdateRequest", "NSBatchDeleteRequest", "NSBatchDeleteResult",
-  "NSStagedMigrationManager", "NSCustomMigrationStage", "NSLightweightMigrationStage",
-  "NSMappingModel", "NSCompositeAttributeDescription", "NSExpressionDescription",
-  "NSExpression", "NSSecureUnarchiveFromDataTransformer", "ValueTransformer",
-  "NSMergePolicy", "NSPredicate", "NSSortDescriptor", "NotificationCenter", "CocoaError",
-  "ModelContainer", "ModelContext", "PersistentIdentifier", "FetchDescriptor",
-  "HistoryDescriptor", "ResultsObserver", "HistoryObserver", "SchemaMigrationPlan",
-  "VersionedSchema", "Date", "String", "Int", "Int32", "Int64", "Double", "Bool",
-  "URL", "Data", "UUID", "Decimal", "NSDecimalNumber", "NSNumber", "AnyClass",
-  "Task", "Sendable", "Identifiable", "SerialExecutor", "FileManager", "MainActor",
-  "UIColor", "Button", "View", "Article", "ArticleDTO", "Invoice", "Item",
-  "AppContainer", "ColorValueTransformer", "InvoiceValidationError",
+const SYSTEM_TYPES = new Set([
+  // Swift stdlib & concurrency
+  "Any", "AnyObject", "AnyClass", "AnyHashable", "Void", "Never", "Bool", "String",
+  "Substring", "Character", "Int", "Int8", "Int16", "Int32", "Int64", "UInt", "UInt8",
+  "UInt16", "UInt32", "UInt64", "Float", "Double", "Decimal", "Array", "Set", "Dictionary",
+  "Optional", "Result", "Error", "LocalizedError", "Equatable", "Hashable", "Comparable",
+  "Codable", "Encodable", "Decodable", "Identifiable", "Sendable", "CustomStringConvertible",
+  "CodingKey", "KeyPath", "WritableKeyPath", "ReferenceWritableKeyPath", "PartialKeyPath",
+  "Task", "TaskGroup", "ThrowingTaskGroup", "AsyncStream", "AsyncSequence", "Actor",
+  "MainActor", "GlobalActor", "SerialExecutor", "UnownedSerialExecutor", "UnownedJob",
+  "CheckedContinuation", "UnsafeContinuation", "Duration", "ContinuousClock",
+  // Foundation & Apple frameworks
+  "Date", "URL", "Data", "UUID", "Calendar", "Locale", "TimeZone", "NotificationCenter",
+  "Notification", "FileManager", "Bundle", "Thread", "DispatchQueue", "DispatchGroup",
+  "CocoaError", "ValueTransformer", "JSONEncoder", "JSONDecoder", "PropertyListEncoder",
+  "ProcessInfo", "UserDefaults", "Logger",
+  // SwiftData & SwiftUI
+  "ModelContainer", "ModelContext", "ModelConfiguration", "Schema", "PersistentIdentifier",
+  "FetchDescriptor", "SortDescriptor", "Predicate", "HistoryDescriptor", "HistoryTransaction",
+  "HistoryInsert", "HistoryUpdate", "HistoryDelete", "HistoryToken", "HistoryObserver",
+  "ResultsObserver", "SchemaMigrationPlan", "MigrationStage", "VersionedSchema",
+  "PersistentModel", "Relationship", "Attribute", "View", "Button", "List", "Text",
+  "NavigationStack", "Binding", "State", "Environment", "Scene", "App", "Color", "Image",
+  "AnyView", "ForEach", "Section", "FetchRequest", "SectionedFetchRequest", "FetchedResults",
+  "SectionedFetchResults",
 ]);
+
+function isSystemType(ident) {
+  if (SYSTEM_TYPES.has(ident)) return true;
+  // Apple framework prefixes (Core Data, CloudKit, UIKit, BackgroundTasks, Foundation, etc.)
+  return /^(?:NS|CK|UI|BG|CF|CG|CA|OS|WK)[A-Z]/.test(ident);
+}
+
+function isPascalCase(ident) {
+  return /^[A-Z][A-Za-z0-9_]*$/.test(ident) && /[a-z]/.test(ident);
+}
+
+function emitSpan(cls, text) {
+  if (!text) return "";
+  if (!cls) return escapeHtml(text);
+  // Keep spans per-line so renderCodeLines can safely split on "\n"
+  return text
+    .split("\n")
+    .map((seg) => (seg ? `<span class="${cls}">${escapeHtml(seg)}</span>` : ""))
+    .join("\n");
+}
+
+function tokenizeSwift(code) {
+  const n = code.length;
+  let i = 0;
+  let out = "";
+  let prevSig = ""; // previous significant token text (e.g. ".", "func", "class")
+
+  const peekNonWs = (from) => {
+    let j = from;
+    while (j < n && (code[j] === " " || code[j] === "\t")) j++;
+    return j < n ? code[j] : "";
+  };
+
+  while (i < n) {
+    const ch = code[i];
+
+    // 1. Line comment (// or ///)
+    if (ch === "/" && code[i + 1] === "/") {
+      const start = i;
+      while (i < n && code[i] !== "\n") i++;
+      out += emitSpan("tok-cmt", code.slice(start, i));
+      continue;
+    }
+
+    // 2. Nested block comment (/* ... */)
+    if (ch === "/" && code[i + 1] === "*") {
+      const start = i;
+      i += 2;
+      let depth = 1;
+      while (i < n && depth > 0) {
+        if (code[i] === "/" && code[i + 1] === "*") {
+          depth++;
+          i += 2;
+        } else if (code[i] === "*" && code[i + 1] === "/") {
+          depth--;
+          i += 2;
+        } else {
+          i++;
+        }
+      }
+      out += emitSpan("tok-cmt", code.slice(start, i));
+      continue;
+    }
+
+    // 3. String literal ("..." or """...""") with recursive \(...) interpolation
+    if (ch === '"') {
+      const isMulti = code.slice(i, i + 3) === '"""';
+      const delimLen = isMulti ? 3 : 1;
+      let segStart = i;
+      i += delimLen;
+
+      while (i < n) {
+        if (isMulti && code.slice(i, i + 3) === '"""') {
+          i += 3;
+          break;
+        }
+        if (!isMulti && code[i] === '"') {
+          i++;
+          break;
+        }
+        if (!isMulti && code[i] === "\n") {
+          break;
+        }
+        if (code[i] === "\\") {
+          if (code[i + 1] === "(") {
+            // Flush string text up to \(
+            out += emitSpan("tok-str", code.slice(segStart, i));
+            out += emitSpan("tok-interp", "\\(");
+            i += 2;
+            const exprStart = i;
+            let parenDepth = 1;
+            let inInnerStr = false;
+            while (i < n && parenDepth > 0) {
+              const c = code[i];
+              if (inInnerStr) {
+                if (c === "\\") i += 2;
+                else {
+                  if (c === '"') inInnerStr = false;
+                  i++;
+                }
+              } else {
+                if (c === '"') {
+                  inInnerStr = true;
+                  i++;
+                } else if (c === "(") {
+                  parenDepth++;
+                  i++;
+                } else if (c === ")") {
+                  parenDepth--;
+                  if (parenDepth === 0) break;
+                  i++;
+                } else {
+                  i++;
+                }
+              }
+            }
+            out += tokenizeSwift(code.slice(exprStart, i));
+            if (code[i] === ")") {
+              out += emitSpan("tok-interp", ")");
+              i++;
+            }
+            segStart = i;
+            continue;
+          }
+          i += 2;
+          continue;
+        }
+        i++;
+      }
+      out += emitSpan("tok-str", code.slice(segStart, i));
+      prevSig = '"';
+      continue;
+    }
+
+    // 4. Attributes (@MainActor, @Model, @concurrent, @unchecked) & Macros/Directives (#Predicate, #Unique, #available)
+    if ((ch === "@" || ch === "#") && /[A-Za-z_]/.test(code[i + 1] || "")) {
+      const start = i;
+      i++;
+      while (i < n && /[A-Za-z0-9_]/.test(code[i])) i++;
+      const tok = code.slice(start, i);
+      out += emitSpan(ch === "#" ? "tok-macro" : "tok-attr", tok);
+      prevSig = tok;
+      continue;
+    }
+
+    // 5. Shorthand closure parameters ($0, $1, ...)
+    if (ch === "$" && /[0-9]/.test(code[i + 1] || "")) {
+      const start = i;
+      i++;
+      while (i < n && /[0-9]/.test(code[i])) i++;
+      const tok = code.slice(start, i);
+      out += escapeHtml(tok);
+      prevSig = tok;
+      continue;
+    }
+
+    // 6. Numeric literals (decimal, underscore-separated, hex, binary, floats)
+    if (/[0-9]/.test(ch) && (i === 0 || !/[A-Za-z0-9_]/.test(code[i - 1]))) {
+      const start = i;
+      if (ch === "0" && /[xXbBoO]/.test(code[i + 1] || "")) {
+        i += 2;
+        while (i < n && /[0-9A-Fa-f_]/.test(code[i])) i++;
+      } else {
+        while (i < n && /[0-9_]/.test(code[i])) i++;
+        if (code[i] === "." && /[0-9]/.test(code[i + 1] || "")) {
+          i++;
+          while (i < n && /[0-9_]/.test(code[i])) i++;
+        }
+        if (/[eE]/.test(code[i] || "")) {
+          i++;
+          if (/[+-]/.test(code[i] || "")) i++;
+          while (i < n && /[0-9_]/.test(code[i])) i++;
+        }
+      }
+      const tok = code.slice(start, i);
+      out += emitSpan("tok-num", tok);
+      prevSig = tok;
+      continue;
+    }
+
+    // 6. Identifiers, keywords, types, declarations, calls, and member properties
+    if (/[A-Za-z_]/.test(ch)) {
+      const start = i;
+      while (i < n && /[A-Za-z0-9_]/.test(code[i])) i++;
+      const tok = code.slice(start, i);
+      const nextCh = peekNonWs(i);
+
+      if (prevSig === ".") {
+        // Member access: enum case, property, or method call
+        if (tok === "self" || tok === "Type" || tok === "Protocol") {
+          out += emitSpan("tok-kw", tok);
+        } else if (nextCh === "(" || nextCh === "{") {
+          out += emitSpan("tok-fn", tok);
+        } else if (isSystemType(tok)) {
+          out += emitSpan("tok-ty", tok);
+        } else if (isPascalCase(tok)) {
+          out += emitSpan("tok-pty", tok);
+        } else {
+          out += emitSpan("tok-prop", tok);
+        }
+      } else if (prevSig === "func") {
+        out += emitSpan("tok-decl", tok);
+      } else if (
+        prevSig === "class" ||
+        prevSig === "struct" ||
+        prevSig === "enum" ||
+        prevSig === "actor" ||
+        prevSig === "protocol" ||
+        prevSig === "typealias"
+      ) {
+        out += emitSpan("tok-pty", tok);
+      } else if (SWIFT_KEYWORDS.has(tok)) {
+        out += emitSpan("tok-kw", tok);
+      } else if (isSystemType(tok)) {
+        out += emitSpan("tok-ty", tok);
+      } else if (isPascalCase(tok)) {
+        out += emitSpan("tok-pty", tok);
+      } else if (nextCh === "(") {
+        // Free function call like precondition(...), fatalError(...), print(...)
+        out += emitSpan("tok-fn", tok);
+      } else if (nextCh === ":") {
+        // External argument label or dictionary/switch label — keep neutral foreground like Xcode
+        out += escapeHtml(tok);
+      } else {
+        out += escapeHtml(tok);
+      }
+
+      prevSig = tok;
+      continue;
+    }
+
+    // 7. Whitespace and punctuation
+    out += escapeHtml(ch);
+    if (ch !== " " && ch !== "\t" && ch !== "\n" && ch !== "\r") {
+      prevSig = ch;
+    }
+    i++;
+  }
+
+  return out;
+}
 
 /**
  * Single-pass tokenizer for Swift & XML.
@@ -149,13 +399,13 @@ function highlightCode(code, lang = "swift") {
     for (const m of code.matchAll(xmlTokenRe)) {
       if (m.index > last) result += escapeHtml(code.slice(last, m.index));
       if (m[1]) {
-        result += `<span class="tok-cmt">${escapeHtml(m[1])}</span>`;
+        result += emitSpan("tok-cmt", m[1]);
       } else if (m[2]) {
-        result += `<span class="tok-kw">${escapeHtml(m[2])}</span>`;
+        result += emitSpan("tok-kw", m[2]);
       } else if (m[3]) {
-        result += `<span class="tok-kw">${escapeHtml(m[3])}</span>`;
+        result += emitSpan("tok-kw", m[3]);
       } else if (m[4]) {
-        result += `<span class="tok-attr">${escapeHtml(m[4])}</span>=<span class="tok-str">${escapeHtml(m[5])}</span>`;
+        result += `${emitSpan("tok-attr", m[4])}=${emitSpan("tok-str", m[5])}`;
       }
       last = m.index + m[0].length;
     }
@@ -163,35 +413,7 @@ function highlightCode(code, lang = "swift") {
     return result;
   }
 
-  const swiftTokenRe =
-    /(\/\/[^\n]*|\/\*[\s\S]*?\*\/)|("(?:\\.|[^"\\])*")|([@#][A-Za-z_][A-Za-z0-9_]*)|(\b\d+(?:\.\d+)?\b)|(\b[A-Za-z_][A-Za-z0-9_]*\b)/g;
-
-  let result = "";
-  let last = 0;
-  for (const m of code.matchAll(swiftTokenRe)) {
-    if (m.index > last) result += escapeHtml(code.slice(last, m.index));
-    const tok = m[0];
-    if (m[1]) {
-      result += `<span class="tok-cmt">${escapeHtml(tok)}</span>`;
-    } else if (m[2]) {
-      result += `<span class="tok-str">${escapeHtml(tok)}</span>`;
-    } else if (m[3]) {
-      result += `<span class="tok-attr">${escapeHtml(tok)}</span>`;
-    } else if (m[4]) {
-      result += `<span class="tok-num">${escapeHtml(tok)}</span>`;
-    } else if (m[5]) {
-      if (SWIFT_KEYWORDS.has(tok)) {
-        result += `<span class="tok-kw">${escapeHtml(tok)}</span>`;
-      } else if (APPLE_TYPES.has(tok)) {
-        result += `<span class="tok-ty">${escapeHtml(tok)}</span>`;
-      } else {
-        result += escapeHtml(tok);
-      }
-    }
-    last = m.index + tok.length;
-  }
-  if (last < code.length) result += escapeHtml(code.slice(last));
-  return result;
+  return tokenizeSwift(code);
 }
 
 /** Render code lines with subtle Xcode-style gutter line numbers */
@@ -386,9 +608,15 @@ const CSS = `
   /* Xcode Default Light */
   --tok-kw: #9b2393;
   --tok-ty: #3900a0;
+  --tok-pty: #0b4f79;
+  --tok-decl: #0f68a0;
+  --tok-fn: #326d74;
+  --tok-prop: #326d74;
   --tok-str: #c41a16;
+  --tok-interp: #1d1d1f;
   --tok-cmt: #5d6c79;
-  --tok-attr: #78492a;
+  --tok-attr: #9b2393;
+  --tok-macro: #643820;
   --tok-num: #1c00cf;
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Helvetica Neue", system-ui, sans-serif;
   --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", system-ui, sans-serif;
@@ -428,10 +656,16 @@ const CSS = `
   --line-no: #636366;
   /* Xcode Default Dark */
   --tok-kw: #fc5fa3;
-  --tok-ty: #5dd8ff;
+  --tok-ty: #d0a8ff;
+  --tok-pty: #9ef1dd;
+  --tok-decl: #41a1c0;
+  --tok-fn: #67b7a4;
+  --tok-prop: #67b7a4;
   --tok-str: #fc6a5d;
+  --tok-interp: #f5f5f7;
   --tok-cmt: #7f8c98;
-  --tok-attr: #fd8f3f;
+  --tok-attr: #fc5fa3;
+  --tok-macro: #fd8f3f;
   --tok-num: #d0bf69;
   --shadow-card: 0 2px 12px rgba(0, 0, 0, 0.35);
   --shadow-active: 0 8px 30px rgba(10, 132, 255, 0.18);
@@ -808,9 +1042,15 @@ code {
 /* Syntax Colors (Xcode Light & Dark) */
 .tok-kw { color: var(--tok-kw); font-weight: 500; }
 .tok-ty { color: var(--tok-ty); }
+.tok-pty { color: var(--tok-pty); }
+.tok-decl { color: var(--tok-decl); }
+.tok-fn { color: var(--tok-fn); }
+.tok-prop { color: var(--tok-prop); }
 .tok-str { color: var(--tok-str); }
-.tok-cmt { color: var(--tok-cmt); }
-.tok-attr { color: var(--tok-attr); }
+.tok-interp { color: var(--tok-interp); }
+.tok-cmt { color: var(--tok-cmt); font-style: italic; }
+.tok-attr { color: var(--tok-attr); font-weight: 500; }
+.tok-macro { color: var(--tok-macro); font-weight: 500; }
 .tok-num { color: var(--tok-num); }
 
 /* Reference Guides & Extension Packs Grid */
