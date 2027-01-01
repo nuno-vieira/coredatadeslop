@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 /**
  * Zero-dependency static site generator for Core Data Deslop (coredatadeslop.com).
- * Reads skills/coredatadeslop/SKILL.md, references/, and site/examples.json
- * and outputs a clean editorial GitHub Pages bundle to dist/.
+ * Apple Developer Tutorials ("Develop in Swift") inspired UX/UI with sticky
+ * Xcode-style Avoid / Use code preview per section, SF Pro / SF Mono typography,
+ * and a single-pass tokenizer for Swift & XML syntax highlighting.
  */
 
 import fs from "node:fs";
@@ -38,6 +39,39 @@ const EXTENSION_PACKS = [
   { slug: "testing-and-diagnostics", file: "pack/testing-and-diagnostics.md", title: "Testing & Diagnostics", badge: "Testing", summary: "Shared NSManagedObjectModel, SQLite /dev/null vs NSInMemoryStoreType, multi-version migration fixtures, ConcurrencyDebug & SQLDebug" },
 ];
 
+const RULE_FILENAMES = {
+  1: "Invoice+Validation.swift",
+  2: "Article+Derived.swift",
+  3: "Model.xcdatamodel",
+  4: "PersistenceStack.swift",
+  5: "ColorValueTransformer.swift",
+  6: "Article+CoreDataProperties.swift",
+  7: "Model v2.xcdatamodel",
+  8: "MigrationPlan.swift",
+  9: "DeferredMigrationTask.swift",
+  10: "StoreLifecycle.swift",
+  11: "TestPersistenceStack.swift",
+  12: "PersistentContainer+Load.swift",
+  13: "AppPersistentContainer.swift",
+  14: "ContextConfiguration.swift",
+  15: "QueryGeneration.swift",
+  16: "EditorChildContext.swift",
+  17: "BackgroundSync.swift",
+  18: "ObjectIDHandoff.swift",
+  19: "AsyncContextPerform.swift",
+  20: "ArticleDTO.swift",
+  21: "RemoteChangeObserver.swift",
+  22: "Context+SaveIfNeeded.swift",
+  23: "SaveErrorHandling.swift",
+  24: "Article+Lifecycle.swift",
+  25: "BatchDelete.swift",
+  26: "PersistentHistoryProcessor.swift",
+  27: "ArticleFeedFetch.swift",
+  28: "ArticleMetrics.swift",
+  29: "ChunkedImport.swift",
+  30: "ArticleSearchFetch.swift",
+};
+
 function escapeHtml(str) {
   return str
     .replace(/&/g, "&amp;")
@@ -48,53 +82,123 @@ function escapeHtml(str) {
 
 function inlineMd(str) {
   let out = escapeHtml(str);
-  // Links [text](url)
   out = out.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, label, url) => {
     const isExt = /^https?:\/\//i.test(url);
     const attrs = isExt ? ' target="_blank" rel="noreferrer noopener"' : "";
     return `<a href="${url}"${attrs}>${label}</a>`;
   });
-  // Inline code
   out = out.replace(/`([^`]+)`/g, "<code>$1</code>");
-  // Bold
   out = out.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-  // Italic
   out = out.replace(/(?<!\*)\*([^*]+)\*(?!\*)/g, "<em>$1</em>");
   return out;
 }
 
-/** Lightweight, deterministic Swift / XML / Bash syntax highlighter */
+const SWIFT_KEYWORDS = new Set([
+  "import", "class", "final", "struct", "enum", "actor", "protocol", "extension",
+  "func", "init", "deinit", "let", "var", "override", "static", "private", "public",
+  "internal", "fileprivate", "open", "nonisolated", "isolated", "async", "await",
+  "try", "throw", "throws", "rethrows", "catch", "do", "if", "else", "guard",
+  "for", "in", "while", "repeat", "switch", "case", "default", "return", "defer",
+  "where", "as", "is", "nil", "true", "false", "self", "Self", "super", "some",
+  "any", "weak", "unowned", "inout", "mutating", "consuming", "borrowing",
+]);
+
+const APPLE_TYPES = new Set([
+  "NSManagedObject", "NSManagedObjectContext", "NSManagedObjectID",
+  "NSManagedObjectModel", "NSManagedObjectModelReference", "NSPersistentContainer",
+  "NSPersistentCloudKitContainer", "NSPersistentStoreCoordinator",
+  "NSPersistentStoreDescription", "NSPersistentHistoryToken",
+  "NSPersistentHistoryTransaction", "NSPersistentHistoryChangeRequest",
+  "NSFetchRequest", "NSFetchedResultsController", "NSBatchInsertRequest",
+  "NSBatchUpdateRequest", "NSBatchDeleteRequest", "NSBatchDeleteResult",
+  "NSStagedMigrationManager", "NSCustomMigrationStage", "NSLightweightMigrationStage",
+  "NSMappingModel", "NSCompositeAttributeDescription", "NSExpressionDescription",
+  "NSExpression", "NSSecureUnarchiveFromDataTransformer", "ValueTransformer",
+  "NSPredicate", "NSSortDescriptor", "NotificationCenter", "CocoaError",
+  "ModelContainer", "ModelContext", "PersistentIdentifier", "FetchDescriptor",
+  "HistoryDescriptor", "ResultsObserver", "HistoryObserver", "SchemaMigrationPlan",
+  "VersionedSchema", "Date", "String", "Int", "Int32", "Int64", "Double", "Bool",
+  "URL", "Data", "UUID", "Decimal", "NSDecimalNumber", "NSNumber", "AnyClass",
+  "Task", "Sendable", "Identifiable", "SerialExecutor", "FileManager", "MainActor",
+  "UIColor", "Button", "View", "Article", "ArticleDTO", "Invoice", "Item",
+  "AppContainer", "ColorValueTransformer", "InvoiceValidationError",
+]);
+
+/**
+ * Single-pass tokenizer for Swift & XML.
+ * Never mutates/re-scans emitted spans, eliminating placeholder collisions.
+ */
 function highlightCode(code, lang = "swift") {
-  const escaped = escapeHtml(code);
-  if (lang === "xml" || escaped.includes("&lt;attribute") || escaped.includes("&lt;relationship")) {
-    return escaped
-      .replace(/(&lt;!--[\s\S]*?--&gt;)/g, '<span class="tok-cmt">$1</span>')
-      .replace(/(&lt;\/?[a-zA-Z0-9_-]+)/g, '<span class="tok-kw">$1</span>')
-      .replace(/\b([a-zA-Z0-9_-]+)=(&quot;[^&]*?&quot;)/g, '<span class="tok-attr">$1</span>=<span class="tok-str">$2</span>');
+  if (lang === "plain" || lang === "bash" || lang === "sh" || lang === "text" || lang === "console") {
+    return escapeHtml(code);
   }
-  const tokens = [];
-  const stash = (cls, text) => {
-    const idx = tokens.length;
-    tokens.push(`<span class="${cls}">${text}</span>`);
-    return `\u0000${idx}\u0000`;
-  };
-  let s = escaped;
-  // Comments (// ... and <!-- ... -->)
-  s = s.replace(/(&lt;!--[\s\S]*?--&gt;)/g, (m) => stash("tok-cmt", m));
-  s = s.replace(/(\/\/[^\n]*)/g, (m) => stash("tok-cmt", m));
-  // Strings
-  s = s.replace(/(&quot;(?:\\.|[^&]|&(?!quot;))*?&quot;)/g, (m) => stash("tok-str", m));
-  // Attributes / directives
-  s = s.replace(/(@[A-Za-z_][A-Za-z0-9_]*|#[A-Za-z_][A-Za-z0-9_]*)/g, (m) => stash("tok-attr", m));
-  // Keywords
-  const kwRe = /\b(import|class|final|struct|enum|actor|protocol|extension|func|init|deinit|let|var|override|static|private|public|internal|nonisolated|isolated|async|await|try|throw|throws|rethrows|catch|do|if|else|guard|for|in|while|switch|case|default|return|defer|where|as|is|nil|true|false|self|Self|super|some|any)\b/g;
-  s = s.replace(kwRe, (m) => stash("tok-kw", m));
-  // Core Data / SwiftData / Foundation types
-  const typeRe = /\b(NSManagedObject|NSManagedObjectContext|NSManagedObjectID|NSManagedObjectModel|NSManagedObjectModelReference|NSPersistentContainer|NSPersistentCloudKitContainer|NSPersistentStoreCoordinator|NSPersistentStoreDescription|NSPersistentHistoryToken|NSPersistentHistoryTransaction|NSPersistentHistoryChangeRequest|NSFetchRequest|NSFetchedResultsController|NSBatchInsertRequest|NSBatchUpdateRequest|NSBatchDeleteRequest|NSBatchDeleteResult|NSStagedMigrationManager|NSCustomMigrationStage|NSLightweightMigrationStage|NSMappingModel|NSCompositeAttributeDescription|NSExpressionDescription|NSExpression|NSSecureUnarchiveFromDataTransformer|ValueTransformer|NSPredicate|NSSortDescriptor|NotificationCenter|CocoaError|ModelContainer|ModelContext|PersistentIdentifier|FetchDescriptor|HistoryDescriptor|ResultsObserver|HistoryObserver|SchemaMigrationPlan|VersionedSchema|Date|String|Int|Int32|Int64|Double|Bool|URL|Data|UUID|Decimal|NSDecimalNumber|Task|Sendable|SerialExecutor|FileManager|MainActor)\b/g;
-  s = s.replace(typeRe, (m) => stash("tok-ty", m));
-  // Numbers
-  s = s.replace(/\b(\d+(?:\.\d+)?)\b/g, (m) => stash("tok-num", m));
-  return s.replace(/\u0000(\d+)\u0000/g, (_, i) => tokens[Number(i)]);
+  const isXml =
+    lang === "xml" ||
+    code.trimStart().startsWith("<!--") ||
+    /<(?:attribute|relationship|entity)\b/.test(code);
+
+  if (isXml) {
+    const xmlTokenRe = /(<!--[\s\S]*?-->)|(<\/?[A-Za-z0-9_:-]+)|(\/?>)|([A-Za-z0-9_:-]+)=("[^"]*")/g;
+    let result = "";
+    let last = 0;
+    for (const m of code.matchAll(xmlTokenRe)) {
+      if (m.index > last) result += escapeHtml(code.slice(last, m.index));
+      if (m[1]) {
+        result += `<span class="tok-cmt">${escapeHtml(m[1])}</span>`;
+      } else if (m[2]) {
+        result += `<span class="tok-kw">${escapeHtml(m[2])}</span>`;
+      } else if (m[3]) {
+        result += `<span class="tok-kw">${escapeHtml(m[3])}</span>`;
+      } else if (m[4]) {
+        result += `<span class="tok-attr">${escapeHtml(m[4])}</span>=<span class="tok-str">${escapeHtml(m[5])}</span>`;
+      }
+      last = m.index + m[0].length;
+    }
+    if (last < code.length) result += escapeHtml(code.slice(last));
+    return result;
+  }
+
+  const swiftTokenRe =
+    /(\/\/[^\n]*|\/\*[\s\S]*?\*\/)|("(?:\\.|[^"\\])*")|([@#][A-Za-z_][A-Za-z0-9_]*)|(\b\d+(?:\.\d+)?\b)|(\b[A-Za-z_][A-Za-z0-9_]*\b)/g;
+
+  let result = "";
+  let last = 0;
+  for (const m of code.matchAll(swiftTokenRe)) {
+    if (m.index > last) result += escapeHtml(code.slice(last, m.index));
+    const tok = m[0];
+    if (m[1]) {
+      result += `<span class="tok-cmt">${escapeHtml(tok)}</span>`;
+    } else if (m[2]) {
+      result += `<span class="tok-str">${escapeHtml(tok)}</span>`;
+    } else if (m[3]) {
+      result += `<span class="tok-attr">${escapeHtml(tok)}</span>`;
+    } else if (m[4]) {
+      result += `<span class="tok-num">${escapeHtml(tok)}</span>`;
+    } else if (m[5]) {
+      if (SWIFT_KEYWORDS.has(tok)) {
+        result += `<span class="tok-kw">${escapeHtml(tok)}</span>`;
+      } else if (APPLE_TYPES.has(tok)) {
+        result += `<span class="tok-ty">${escapeHtml(tok)}</span>`;
+      } else {
+        result += escapeHtml(tok);
+      }
+    }
+    last = m.index + tok.length;
+  }
+  if (last < code.length) result += escapeHtml(code.slice(last));
+  return result;
+}
+
+/** Render code lines with subtle Xcode-style gutter line numbers */
+function renderCodeLines(code, lang = "swift") {
+  const highlighted = highlightCode(code, lang);
+  const lines = highlighted.split("\n");
+  return lines
+    .map(
+      (line, idx) =>
+        `<span class="code-line"><span class="line-no" aria-hidden="true">${idx + 1}</span><span class="line-src">${line || " "}</span></span>`
+    )
+    .join("\n");
 }
 
 function slugify(text) {
@@ -106,7 +210,6 @@ function slugify(text) {
     .replace(/\s+/g, "-");
 }
 
-/** Parse SKILL.md rules grouped by H3 category */
 function parseSkillRules(skillText) {
   const rulesSection = skillText.split(/^## Rules$/m)[1].split(/^## Report format$/m)[0];
   const categories = [];
@@ -131,13 +234,12 @@ function parseSkillRules(skillText) {
   return categories;
 }
 
-/** Render a reference markdown file cleanly to HTML */
 function renderMarkdownDoc(mdText, linkResolver) {
   const lines = mdText.split(/\r?\n/);
   const out = [];
   const toc = [];
   let i = 0;
-  let inList = null; // "ul" | "ol"
+  let inList = null;
 
   const closeList = () => {
     if (inList) {
@@ -149,7 +251,6 @@ function renderMarkdownDoc(mdText, linkResolver) {
   while (i < lines.length) {
     const line = lines[i];
 
-    // Fenced code block
     const fence = line.match(/^```(\w*)/);
     if (fence) {
       closeList();
@@ -160,16 +261,18 @@ function renderMarkdownDoc(mdText, linkResolver) {
         codeLines.push(lines[i]);
         i++;
       }
-      i++; // skip closing fence
-      const highlighted =
+      i++;
+      const rawCode = codeLines.join("\n");
+      const rendered =
         lang === "swift" || lang === "xml" || lang === ""
-          ? highlightCode(codeLines.join("\n"), lang)
-          : escapeHtml(codeLines.join("\n"));
-      out.push(`<pre class="ds-code"><code>${highlighted}</code></pre>`);
+          ? renderCodeLines(rawCode, lang)
+          : renderCodeLines(rawCode, "plain");
+      out.push(
+        `<div class="xcode-block"><div class="xcode-block-bar"><span>${escapeHtml(lang || "swift")}</span><button class="apple-copy-btn" type="button" data-copy="${escapeHtml(rawCode)}">Copy</button></div><pre class="xcode-pre"><code>${rendered}</code></pre></div>`
+      );
       continue;
     }
 
-    // Markdown table
     if (line.trim().startsWith("|") && i + 1 < lines.length && /^\|\s*[-:]+/.test(lines[i + 1].trim())) {
       closeList();
       const parseRow = (r) => r.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
@@ -180,7 +283,7 @@ function renderMarkdownDoc(mdText, linkResolver) {
         rows.push(parseRow(lines[i]));
         i++;
       }
-      out.push('<div class="ds-table-wrap"><table class="ds-table"><thead><tr>');
+      out.push('<div class="doc-table-wrap"><table class="doc-table"><thead><tr>');
       out.push(headers.map((h) => `<th>${inlineMd(linkResolver(h))}</th>`).join(""));
       out.push("</tr></thead><tbody>");
       for (const r of rows) {
@@ -190,7 +293,6 @@ function renderMarkdownDoc(mdText, linkResolver) {
       continue;
     }
 
-    // Headings
     const hm = line.match(/^(#{1,4})\s+(.+)$/);
     if (hm) {
       closeList();
@@ -203,7 +305,6 @@ function renderMarkdownDoc(mdText, linkResolver) {
       continue;
     }
 
-    // Unordered list
     const ulm = line.match(/^\s*-\s+(.+)$/);
     if (ulm) {
       if (inList !== "ul") {
@@ -216,7 +317,6 @@ function renderMarkdownDoc(mdText, linkResolver) {
       continue;
     }
 
-    // Ordered list
     const olm = line.match(/^\s*\d+\.\s+(.+)$/);
     if (olm) {
       if (inList !== "ol") {
@@ -235,7 +335,6 @@ function renderMarkdownDoc(mdText, linkResolver) {
       continue;
     }
 
-    // Paragraph
     closeList();
     const para = [line];
     i++;
@@ -255,286 +354,558 @@ function renderMarkdownDoc(mdText, linkResolver) {
 
 const CSS = `
 :root {
-  --bg: #faf9f6;
-  --bg-elev: #ffffff;
-  --bg-code: #f4f2ec;
-  --border: #e5e2d9;
-  --border-strong: #d4cfc2;
-  --fg: #262522;
-  --fg-heading: #141311;
-  --fg-muted: #66635b;
-  --accent: #c8281e;
-  --accent-soft: #fae8e6;
-  --avoid: #c8281e;
-  --avoid-bg: #fdf5f4;
-  --use: #197a4b;
-  --use-bg: #f3faf6;
-  --pill-audit-bg: #f1efe8;
-  --pill-audit-fg: #4a4842;
-  --pill-design-bg: #fef4d6;
-  --pill-design-fg: #7a5800;
+  --bg: #ffffff;
+  --bg-secondary: #f5f5f7;
+  --bg-card: #ffffff;
+  --bg-code: #f5f5f7;
+  --bg-code-bar: #ebebef;
+  --hero-bg: linear-gradient(135deg, #0d1526 0%, #10203e 52%, #0a1426 100%);
+  --border: #d2d2d7;
+  --border-subtle: rgba(0, 0, 0, 0.08);
+  --fg: #1d1d1f;
+  --fg-secondary: #515154;
+  --fg-muted: #6e6e73;
+  --blue: #0066cc;
+  --blue-bright: #0071e3;
+  --blue-soft: rgba(0, 113, 227, 0.09);
+  --blue-ring: rgba(0, 113, 227, 0.25);
+  --red: #d70015;
+  --red-soft: rgba(215, 0, 21, 0.07);
+  --red-border: rgba(215, 0, 21, 0.24);
+  --green: #1b803f;
+  --green-soft: rgba(27, 128, 63, 0.07);
+  --green-border: rgba(27, 128, 63, 0.25);
+  --orange: #b25000;
+  --orange-soft: rgba(255, 149, 0, 0.14);
+  --line-no: #8e8e93;
+  /* Xcode Default Light */
   --tok-kw: #9b2393;
-  --tok-ty: #1c6b82;
-  --tok-str: #b33219;
-  --tok-cmt: #7c786e;
-  --tok-attr: #7d5200;
-  --tok-num: #1c50b8;
-  --font-serif: "Newsreader", Georgia, "Times New Roman", serif;
-  --font-sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-mono: "Geist Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --tok-ty: #3900a0;
+  --tok-str: #c41a16;
+  --tok-cmt: #5d6c79;
+  --tok-attr: #78492a;
+  --tok-num: #1c00cf;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Helvetica Neue", system-ui, sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", system-ui, sans-serif;
+  --font-mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --radius-lg: 18px;
+  --radius-md: 12px;
+  --radius-sm: 8px;
+  --shadow-card: 0 2px 12px rgba(0, 0, 0, 0.04);
+  --shadow-active: 0 8px 28px rgba(0, 113, 227, 0.10);
+  --shadow-window: 0 10px 30px rgba(0, 0, 0, 0.08);
 }
 
 .dark {
-  --bg: #111110;
-  --bg-elev: #191917;
-  --bg-code: #161614;
-  --border: #2a2925;
-  --border-strong: #3a3833;
-  --fg: #d6d3cb;
-  --fg-heading: #f5f3ed;
-  --fg-muted: #938f85;
-  --accent: #f05248;
-  --accent-soft: #311a18;
-  --avoid: #f05248;
-  --avoid-bg: #1e1413;
-  --use: #3cc17f;
-  --use-bg: #111e18;
-  --pill-audit-bg: #23221f;
-  --pill-audit-fg: #c2beb4;
-  --pill-design-bg: #2d250f;
-  --pill-design-fg: #fbc40e;
-  --tok-kw: #ff7ab2;
-  --tok-ty: #78c2d4;
-  --tok-str: #ff8a6b;
-  --tok-cmt: #7e7b72;
-  --tok-attr: #fbc40e;
-  --tok-num: #98b4ff;
+  --bg: #000000;
+  --bg-secondary: #161617;
+  --bg-card: #1c1c1e;
+  --bg-code: #1d1d1f;
+  --bg-code-bar: #28282b;
+  --hero-bg: linear-gradient(135deg, #0b1322 0%, #112240 52%, #070d18 100%);
+  --border: #38383a;
+  --border-subtle: rgba(255, 255, 255, 0.10);
+  --fg: #f5f5f7;
+  --fg-secondary: #d2d2d7;
+  --fg-muted: #98989d;
+  --blue: #2997ff;
+  --blue-bright: #0a84ff;
+  --blue-soft: rgba(41, 151, 255, 0.14);
+  --blue-ring: rgba(41, 151, 255, 0.35);
+  --red: #ff6961;
+  --red-soft: rgba(255, 69, 58, 0.11);
+  --red-border: rgba(255, 105, 97, 0.28);
+  --green: #30d158;
+  --green-soft: rgba(48, 209, 88, 0.10);
+  --green-border: rgba(48, 209, 88, 0.28);
+  --orange: #ff9f0a;
+  --orange-soft: rgba(255, 159, 10, 0.16);
+  --line-no: #636366;
+  /* Xcode Default Dark */
+  --tok-kw: #fc5fa3;
+  --tok-ty: #5dd8ff;
+  --tok-str: #fc6a5d;
+  --tok-cmt: #7f8c98;
+  --tok-attr: #fd8f3f;
+  --tok-num: #d0bf69;
+  --shadow-card: 0 2px 12px rgba(0, 0, 0, 0.35);
+  --shadow-active: 0 8px 30px rgba(10, 132, 255, 0.18);
+  --shadow-window: 0 14px 38px rgba(0, 0, 0, 0.50);
 }
 
 *, *::before, *::after { box-sizing: border-box; }
-html { scroll-behavior: smooth; scroll-padding-top: 4.5rem; }
+html { scroll-behavior: smooth; scroll-padding-top: 4.75rem; }
 body {
   margin: 0;
   background: var(--bg);
   color: var(--fg);
   font-family: var(--font-sans);
-  font-size: 15.5px;
-  line-height: 1.65;
+  font-size: 16px;
+  line-height: 1.58;
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
-a { color: var(--fg-heading); text-decoration-color: var(--border-strong); text-underline-offset: 3px; }
-a:hover { color: var(--accent); text-decoration-color: var(--accent); }
+a { color: var(--blue); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code {
+  font-family: var(--font-mono);
+  font-size: 0.86em;
+  background: var(--bg-secondary);
+  padding: 0.12em 0.38em;
+  border-radius: 5px;
+}
 
-/* Top Bar */
-.ds-bar {
-  position: sticky; top: 0; z-index: 30;
-  border-bottom: 1px solid var(--border);
-  background: color-mix(in srgb, var(--bg) 90%, transparent);
-  backdrop-filter: blur(10px);
+/* Sticky Apple Tutorial Navbar */
+.tut-nav {
+  position: sticky; top: 0; z-index: 40;
+  height: 52px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
 }
-.ds-bar-inner {
-  max-width: 78rem; height: 3.25rem; margin: 0 auto; padding: 0 1.5rem;
-  display: flex; align-items: center; justify-content: space-between; gap: 1rem;
+.tut-nav-inner {
+  max-width: 1220px; height: 100%; margin: 0 auto; padding: 0 24px;
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
 }
-.ds-mark {
-  display: inline-flex; align-items: center; gap: 0.5rem;
-  font-size: 0.9375rem; font-weight: 600; letter-spacing: -0.015em;
-  color: var(--fg-heading); text-decoration: none;
+.tut-nav-left { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.tut-brand {
+  display: inline-flex; align-items: center; gap: 9px;
+  font-family: var(--font-display); font-size: 17px; font-weight: 600;
+  letter-spacing: -0.015em; color: var(--fg); white-space: nowrap;
 }
-.ds-logo { width: 18px; height: 18px; color: var(--accent); flex: none; }
-.ds-bar-right { display: flex; align-items: center; gap: 1.1rem; }
-.ds-bar-link { font-size: 0.875rem; color: var(--fg-muted); text-decoration: none; }
-.ds-bar-link:hover { color: var(--fg-heading); }
+.tut-brand:hover { text-decoration: none; opacity: 0.85; }
+.tut-brand-icon {
+  width: 24px; height: 24px; border-radius: 6px;
+  background: linear-gradient(180deg, #2997ff 0%, #0066cc 100%);
+  color: #fff; display: inline-flex; align-items: center; justify-content: center;
+  box-shadow: 0 1px 3px rgba(0, 102, 204, 0.35);
+}
+.tut-nav-sep { color: var(--border); font-weight: 300; }
+.tut-picker {
+  appearance: none; -webkit-appearance: none;
+  background: var(--bg-secondary);
+  color: var(--fg);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  padding: 5px 28px 5px 10px;
+  font-family: inherit; font-size: 13px; font-weight: 500;
+  cursor: pointer; max-width: 260px; text-overflow: ellipsis;
+  background-image: linear-gradient(45deg, transparent 50%, var(--fg-muted) 50%),
+                    linear-gradient(135deg, var(--fg-muted) 50%, transparent 50%);
+  background-position: calc(100% - 14px) 52%, calc(100% - 9px) 52%;
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+}
+.tut-picker:focus { outline: 2px solid var(--blue-ring); }
+@media (max-width: 720px) { .tut-nav-sep, .tut-picker { display: none; } }
 
-.ds-theme-btn {
+.tut-nav-right { display: flex; align-items: center; gap: 16px; }
+.tut-nav-link { font-size: 13.5px; color: var(--fg-muted); font-weight: 500; }
+.tut-nav-link:hover { color: var(--fg); text-decoration: none; }
+.tut-theme-btn {
   display: inline-flex; align-items: center; justify-content: center;
   width: 30px; height: 30px; border-radius: 999px;
-  border: 1px solid var(--border); background: var(--bg-elev);
-  color: var(--fg-muted); cursor: pointer;
+  border: 1px solid var(--border-subtle); background: var(--bg-secondary);
+  color: var(--fg); cursor: pointer; font-size: 14px;
 }
-.ds-theme-btn:hover { color: var(--fg-heading); border-color: var(--border-strong); }
+.tut-theme-btn:hover { border-color: var(--border); }
 
-/* Shell: 42rem reading column + sticky right TOC */
-.ds-shell {
-  max-width: 78rem; margin: 0 auto; padding: 3.25rem 1.5rem 5.5rem;
-  display: grid; grid-template-columns: minmax(0, 44rem) 14rem;
-  justify-content: center; gap: 4rem;
+/* Apple Develop in Swift Hero */
+.hero-wrap {
+  background: var(--hero-bg);
+  color: #f5f5f7;
+  position: relative;
+  overflow: hidden;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
-@media (max-width: 1020px) {
-  .ds-shell { grid-template-columns: minmax(0, 44rem); gap: 0; }
-  .ds-toc { display: none; }
+.hero-wrap::before {
+  content: "";
+  position: absolute; inset: -30% -10% auto auto; width: 640px; height: 640px;
+  background: radial-gradient(circle, rgba(41, 151, 255, 0.28) 0%, rgba(41, 151, 255, 0) 68%);
+  pointer-events: none;
+}
+.hero-inner {
+  max-width: 1220px; margin: 0 auto; padding: 64px 24px 56px;
+  position: relative;
+}
+.hero-eyebrow {
+  display: inline-flex; align-items: center; gap: 8px;
+  font-size: 13px; font-weight: 600; letter-spacing: 0.02em;
+  color: #64d2ff; margin-bottom: 14px;
+}
+.hero-title {
+  margin: 0 0 16px;
+  font-family: var(--font-display);
+  font-size: clamp(2.4rem, 5vw, 3.5rem);
+  font-weight: 700; line-height: 1.07; letter-spacing: -0.028em;
+  color: #ffffff; max-width: 18ch;
+}
+.hero-lead {
+  margin: 0 0 28px;
+  font-size: 1.18rem; line-height: 1.5; color: #c7d0e0;
+  max-width: 60ch;
+}
+.hero-meta {
+  display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 28px;
+}
+.hero-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 5px 12px; border-radius: 999px;
+  background: rgba(255, 255, 255, 0.09);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  font-size: 13px; font-weight: 500; color: #e8eef7;
+}
+.hero-actions { display: flex; flex-wrap: wrap; gap: 12px; }
+.pill-btn {
+  display: inline-flex; align-items: center; gap: 7px;
+  padding: 10px 20px; border-radius: 999px;
+  font-size: 15px; font-weight: 500; cursor: pointer;
+  border: 1px solid transparent; font-family: inherit;
+  transition: transform 120ms ease, background 150ms ease, opacity 150ms ease;
+}
+.pill-btn:hover { text-decoration: none; }
+.pill-btn-primary { background: #0071e3; color: #ffffff; }
+.pill-btn-primary:hover { background: #0077ed; }
+.pill-btn-ghost {
+  background: rgba(255, 255, 255, 0.10); color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.22);
+}
+.pill-btn-ghost:hover { background: rgba(255, 255, 255, 0.18); }
+
+/* Container */
+.page-container { max-width: 1220px; margin: 0 auto; padding: 0 24px; }
+
+/* Quick Install Band */
+.install-band {
+  margin: 40px 0 24px;
+  padding: 24px 28px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-subtle);
+}
+.install-top {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 14px; margin-bottom: 16px;
+}
+.install-heading {
+  margin: 0; font-family: var(--font-display); font-size: 20px; font-weight: 600;
+  letter-spacing: -0.015em;
+}
+.seg-control {
+  display: inline-flex; padding: 3px; border-radius: 10px;
+  background: color-mix(in srgb, var(--fg) 6%, transparent);
+  gap: 2px; flex-wrap: wrap;
+}
+.seg-btn {
+  border: none; background: transparent; cursor: pointer;
+  padding: 6px 13px; border-radius: 8px;
+  font-family: inherit; font-size: 13px; font-weight: 500; color: var(--fg-muted);
+  transition: background 140ms, color 140ms;
+}
+.seg-btn[aria-selected="true"] {
+  background: var(--bg-card); color: var(--fg);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.10);
+}
+.cmd-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 12px 16px; border-radius: var(--radius-md);
+  background: var(--bg-card); border: 1px solid var(--border-subtle);
+  font-family: var(--font-mono); font-size: 13.5px; overflow-x: auto;
+}
+.cmd-bar code { background: none; padding: 0; font-size: inherit; }
+.apple-copy-btn {
+  flex: none; padding: 5px 12px; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--bg-card);
+  color: var(--blue); font-family: inherit; font-size: 12.5px; font-weight: 500;
+  cursor: pointer;
+}
+.apple-copy-btn:hover { background: var(--blue-soft); border-color: var(--blue); }
+
+.prompt-chips {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  margin-top: 14px; font-size: 13px; color: var(--fg-muted);
+}
+.prompt-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 5px 11px; border-radius: 999px;
+  background: var(--bg-card); border: 1px solid var(--border-subtle);
+  color: var(--fg-secondary); font-size: 12.5px; cursor: pointer; font-family: inherit;
+}
+.prompt-chip:hover { border-color: var(--blue); color: var(--blue); }
+
+/* Tutorial Section (Apple Split-Pane Flow) */
+.tut-section {
+  padding: 64px 0 32px;
+  border-top: 1px solid var(--border-subtle);
+}
+.tut-section-header {
+  display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between;
+  gap: 16px; margin-bottom: 32px;
+}
+.tut-section-eyebrow {
+  font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em;
+  color: var(--blue); margin-bottom: 6px;
+}
+.tut-section-title {
+  margin: 0; font-family: var(--font-display);
+  font-size: clamp(1.75rem, 3vw, 2.25rem); font-weight: 700;
+  letter-spacing: -0.024em; line-height: 1.15;
+}
+.tut-section-guide-link {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: 14px; font-weight: 500;
+  padding: 7px 14px; border-radius: 999px;
+  background: var(--blue-soft); color: var(--blue);
+}
+.tut-section-guide-link:hover { text-decoration: none; filter: brightness(0.95); }
+
+/* 2-Column Split View: Steps left, Sticky Xcode Code Preview right */
+.tut-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr);
+  gap: 32px;
+  align-items: start;
+}
+@media (max-width: 960px) {
+  .tut-split { grid-template-columns: 1fr; }
+  .tut-preview-col { display: none; }
 }
 
-.ds-article h1 {
-  margin: 0 0 0.75rem;
-  font-family: var(--font-serif);
-  font-size: clamp(2.25rem, 4vw, 3rem);
-  font-weight: 500; line-height: 1.08; letter-spacing: -0.025em;
-  color: var(--fg-heading);
-}
-.ds-subtitle {
-  margin: 0 0 1.75rem;
-  font-size: 1.1rem; line-height: 1.55; color: var(--fg-muted);
-}
+.tut-steps-col { display: flex; flex-direction: column; gap: 14px; }
 
-/* Spec strip */
-.ds-spec {
-  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 1rem; margin: 0 0 1.5rem; padding: 0.9rem 0;
-  border-top: 1px solid var(--border); border-bottom: 1px solid var(--border);
+.step-card {
+  position: relative;
+  padding: 20px 22px;
+  border-radius: var(--radius-md);
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-card);
+  cursor: pointer;
+  transition: border-color 160ms ease, box-shadow 160ms ease, background 160ms ease;
 }
-@media (max-width: 640px) { .ds-spec { grid-template-columns: repeat(2, 1fr); } }
-.ds-spec dt { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--fg-muted); margin-bottom: 0.15rem; }
-.ds-spec dd { margin: 0; font-size: 0.9rem; font-weight: 500; color: var(--fg-heading); }
+.step-card:hover { border-color: var(--border); }
+.step-card.is-active {
+  border-color: var(--blue);
+  box-shadow: var(--shadow-active);
+  background: color-mix(in srgb, var(--blue-soft) 35%, var(--bg-card));
+}
+.step-card::before {
+  content: "";
+  position: absolute; left: 0; top: 14px; bottom: 14px; width: 3.5px;
+  border-radius: 0 4px 4px 0;
+  background: transparent;
+  transition: background 160ms ease;
+}
+.step-card.is-active::before { background: var(--blue-bright); }
 
-.ds-actions { display: flex; flex-wrap: wrap; gap: 0.65rem; margin-bottom: 2.75rem; }
-.ds-btn {
-  display: inline-flex; align-items: center; gap: 0.45rem;
-  padding: 0.5rem 0.95rem; border-radius: 7px; font-size: 0.875rem; font-weight: 500;
-  text-decoration: none; cursor: pointer; border: 1px solid var(--border-strong);
-  background: var(--bg-elev); color: var(--fg-heading); font-family: inherit;
+.step-top {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  margin-bottom: 8px;
 }
-.ds-btn:hover { border-color: var(--fg-heading); color: var(--fg-heading); }
-.ds-btn-primary {
-  background: var(--fg-heading); color: var(--bg); border-color: var(--fg-heading);
+.step-label {
+  font-size: 12.5px; font-weight: 600; color: var(--blue);
+  letter-spacing: 0.01em;
 }
-.ds-btn-primary:hover { opacity: 0.9; color: var(--bg); }
+.step-badges { display: inline-flex; align-items: center; gap: 7px; }
+.badge-pill {
+  font-family: var(--font-mono); font-size: 11px; font-weight: 500;
+  padding: 2px 8px; border-radius: 999px;
+}
+.badge-audit { background: var(--bg-secondary); color: var(--fg-muted); }
+.badge-design { background: var(--orange-soft); color: var(--orange); }
+.step-hash {
+  font-family: var(--font-mono); font-size: 12px; color: var(--fg-muted);
+}
+.step-title {
+  margin: 0 0 8px; font-family: var(--font-display);
+  font-size: 17.5px; font-weight: 600; line-height: 1.3;
+  letter-spacing: -0.012em; color: var(--fg);
+}
+.step-body { margin: 0; font-size: 14.5px; line-height: 1.58; color: var(--fg-secondary); }
 
-/* Section headers */
-.ds-section { margin-top: 3.5rem; padding-top: 1.5rem; border-top: 1px solid var(--border); }
-.ds-section-head {
-  display: flex; align-items: baseline; justify-content: space-between; gap: 1rem;
-  margin-bottom: 1.5rem;
-}
-.ds-section h2 {
-  margin: 0; font-family: var(--font-serif); font-size: 1.75rem; font-weight: 500;
-  letter-spacing: -0.02em; color: var(--fg-heading);
-}
-.ds-range { font-family: var(--font-mono); font-size: 0.8rem; color: var(--fg-muted); }
+/* Mobile inline diff (hidden on desktop where sticky right pane shows it) */
+.mobile-diff { display: none; margin-top: 14px; }
+@media (max-width: 960px) { .mobile-diff { display: block; } }
 
-/* Install tabs */
-.ds-tabs { display: flex; gap: 0.25rem; border-bottom: 1px solid var(--border); margin-bottom: 0.75rem; }
-.ds-tab {
-  padding: 0.45rem 0.8rem; border: none; background: transparent; cursor: pointer;
-  font-family: inherit; font-size: 0.84rem; font-weight: 500; color: var(--fg-muted);
-  border-bottom: 2px solid transparent; margin-bottom: -1px;
+/* Sticky Right-Hand Xcode Preview Window */
+.tut-preview-col {
+  position: sticky;
+  top: 72px;
 }
-.ds-tab[aria-selected="true"] { color: var(--fg-heading); border-bottom-color: var(--accent); }
-.ds-cmd-box {
-  display: flex; align-items: center; justify-content: space-between; gap: 0.75rem;
-  padding: 0.75rem 0.9rem; border-radius: 8px;
-  background: var(--bg-code); border: 1px solid var(--border);
-  font-family: var(--font-mono); font-size: 0.84rem; overflow-x: auto;
-}
-.ds-copy {
-  flex: none; padding: 0.25rem 0.6rem; border-radius: 5px;
-  border: 1px solid var(--border-strong); background: var(--bg-elev);
-  color: var(--fg-muted); font-size: 0.75rem; font-family: inherit; cursor: pointer;
-}
-.ds-copy:hover { color: var(--fg-heading); }
-
-/* Rules */
-.ds-rule { margin-bottom: 2.5rem; }
-.ds-rule-head { display: flex; align-items: baseline; justify-content: space-between; gap: 0.75rem; margin-bottom: 0.45rem; }
-.ds-rule-title { margin: 0; font-size: 1.05rem; font-weight: 600; color: var(--fg-heading); line-height: 1.35; }
-.ds-rule-meta { display: inline-flex; align-items: center; gap: 0.45rem; flex: none; }
-.ds-pill {
-  font-family: var(--font-mono); font-size: 0.68rem; padding: 0.12rem 0.42rem;
-  border-radius: 4px; font-weight: 500;
-}
-.ds-pill-audit { background: var(--pill-audit-bg); color: var(--pill-audit-fg); }
-.ds-pill-design { background: var(--pill-design-bg); color: var(--pill-design-fg); }
-.ds-anchor {
-  font-family: var(--font-mono); font-size: 0.78rem; color: var(--fg-muted); text-decoration: none;
-}
-.ds-anchor:hover { color: var(--accent); }
-.ds-rule-body { margin: 0 0 0.85rem; color: var(--fg); }
-.ds-rule-body code, .ds-doc code {
-  font-family: var(--font-mono); font-size: 0.84em;
-  background: var(--bg-code); padding: 0.1em 0.35em; border-radius: 4px;
-}
-
-/* Avoid / Use diff panes */
-.ds-diff { display: flex; flex-direction: column; gap: 0.6rem; }
-.ds-pane {
-  border-radius: 6px; border: 1px solid var(--border); overflow: hidden;
+.xcode-window {
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
   background: var(--bg-code);
+  box-shadow: var(--shadow-window);
 }
-.ds-pane-avoid { border-left: 2.5px solid var(--avoid); background: var(--avoid-bg); }
-.ds-pane-use { border-left: 2.5px solid var(--use); background: var(--use-bg); }
-.ds-pane-head {
-  padding: 0.42rem 0.85rem; font-size: 0.78rem; border-bottom: 1px solid var(--border);
-  display: flex; align-items: baseline; gap: 0.4rem; flex-wrap: wrap;
+.xcode-chrome {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 11px 16px;
+  background: var(--bg-code-bar);
+  border-bottom: 1px solid var(--border-subtle);
 }
-.ds-pane-avoid .ds-pane-label { color: var(--avoid); font-weight: 600; }
-.ds-pane-use .ds-pane-label { color: var(--use); font-weight: 600; }
-.ds-pane-caption { color: var(--fg-muted); }
-.ds-pane pre, .ds-code {
-  margin: 0; padding: 0.75rem 0.85rem; overflow-x: auto;
-  font-family: var(--font-mono); font-size: 0.8rem; line-height: 1.55;
+.xcode-dots { display: inline-flex; gap: 7px; align-items: center; }
+.xcode-dot { width: 11px; height: 11px; border-radius: 999px; }
+.dot-r { background: #ff5f56; }
+.dot-y { background: #ffbd2e; }
+.dot-g { background: #27c93f; }
+.xcode-file {
+  font-family: var(--font-mono); font-size: 12.5px; font-weight: 500;
+  color: var(--fg-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.ds-code {
-  border: 1px solid var(--border); border-radius: 7px; background: var(--bg-code);
-  margin: 1rem 0;
+.xcode-step-indicator {
+  font-size: 12px; font-weight: 600; color: var(--blue); white-space: nowrap;
 }
+.xcode-panes { padding: 14px; display: flex; flex-direction: column; gap: 12px; }
 
-/* Syntax tokens */
-.tok-kw { color: var(--tok-kw); }
+.diff-panel {
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-card);
+}
+.diff-panel-avoid { border-color: var(--red-border); }
+.diff-panel-use { border-color: var(--green-border); }
+.diff-panel-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 8px 13px;
+  font-size: 12.5px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.diff-panel-avoid .diff-panel-head { background: var(--red-soft); }
+.diff-panel-use .diff-panel-head { background: var(--green-soft); }
+.diff-tag {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-weight: 600; white-space: nowrap;
+}
+.diff-panel-avoid .diff-tag { color: var(--red); }
+.diff-panel-use .diff-tag { color: var(--green); }
+.diff-caption { color: var(--fg-secondary); font-size: 12.5px; flex: 1; }
+
+.xcode-pre {
+  margin: 0; padding: 12px 14px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 12.75px; line-height: 1.6;
+  background: var(--bg-card);
+}
+.code-line { display: flex; gap: 14px; }
+.line-no {
+  flex: none; width: 1.5rem; text-align: right; user-select: none;
+  color: var(--line-no); font-size: 11.5px; opacity: 0.7;
+}
+.line-src { white-space: pre; }
+
+/* Syntax Colors (Xcode Light & Dark) */
+.tok-kw { color: var(--tok-kw); font-weight: 500; }
 .tok-ty { color: var(--tok-ty); }
 .tok-str { color: var(--tok-str); }
-.tok-cmt { color: var(--tok-cmt); font-style: italic; }
+.tok-cmt { color: var(--tok-cmt); }
 .tok-attr { color: var(--tok-attr); }
 .tok-num { color: var(--tok-num); }
 
-/* Cards for guides & packs */
-.ds-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.8rem; }
-@media (max-width: 640px) { .ds-grid { grid-template-columns: 1fr; } }
-.ds-card {
-  display: flex; flex-direction: column; gap: 0.3rem;
-  padding: 0.9rem 1rem; border-radius: 8px;
-  border: 1px solid var(--border); background: var(--bg-elev);
-  text-decoration: none; transition: border-color 140ms;
+/* Reference Guides & Extension Packs Grid */
+.cards-grid {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
 }
-.ds-card:hover { border-color: var(--accent); }
-.ds-card-top { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
-.ds-card-title { font-weight: 600; font-size: 0.94rem; color: var(--fg-heading); }
-.ds-card-badge { font-family: var(--font-mono); font-size: 0.7rem; color: var(--fg-muted); }
-.ds-card-desc { font-size: 0.83rem; color: var(--fg-muted); line-height: 1.45; }
+@media (max-width: 900px) { .cards-grid { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 600px) { .cards-grid { grid-template-columns: 1fr; } }
 
-/* Right Sticky TOC */
-.ds-toc { position: sticky; top: 4.75rem; align-self: start; font-size: 0.81rem; }
-.ds-toc-title {
-  font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.08em;
-  color: var(--fg-muted); margin-bottom: 0.65rem;
+.apple-card {
+  display: flex; flex-direction: column; justify-content: space-between; gap: 10px;
+  padding: 20px 22px; border-radius: var(--radius-lg);
+  background: var(--bg-secondary); border: 1px solid var(--border-subtle);
+  color: var(--fg); transition: transform 150ms ease, border-color 150ms ease, box-shadow 150ms ease;
 }
-.ds-toc ul { list-style: none; margin: 0; padding: 0; border-left: 1px solid var(--border); }
-.ds-toc li { margin: 0; }
-.ds-toc a {
-  display: block; padding: 0.28rem 0 0.28rem 0.85rem;
-  color: var(--fg-muted); text-decoration: none; border-left: 2px solid transparent; margin-left: -1px;
+.apple-card:hover {
+  text-decoration: none;
+  transform: translateY(-2px);
+  border-color: var(--blue);
+  box-shadow: var(--shadow-active);
 }
-.ds-toc a:hover, .ds-toc a.active { color: var(--fg-heading); border-left-color: var(--accent); }
+.apple-card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.apple-card-title { font-family: var(--font-display); font-size: 17px; font-weight: 600; color: var(--fg); }
+.apple-card-badge {
+  font-family: var(--font-mono); font-size: 11px; font-weight: 600;
+  padding: 3px 9px; border-radius: 999px;
+  background: var(--blue-soft); color: var(--blue); white-space: nowrap;
+}
+.apple-card-desc { font-size: 14px; color: var(--fg-secondary); line-height: 1.5; }
+.apple-card-cta { font-size: 13.5px; font-weight: 500; color: var(--blue); }
 
-/* Reference Doc typography */
-.ds-doc h2 { font-family: var(--font-serif); font-size: 1.55rem; font-weight: 500; color: var(--fg-heading); margin: 2.25rem 0 0.75rem; padding-top: 1.25rem; border-top: 1px solid var(--border); }
-.ds-doc h3 { font-size: 1.05rem; font-weight: 600; color: var(--fg-heading); margin: 1.5rem 0 0.5rem; }
-.ds-doc ul, .ds-doc ol { padding-left: 1.35rem; }
-.ds-doc li { margin-bottom: 0.35rem; }
-.ds-table-wrap { overflow-x: auto; margin: 1rem 0; }
-.ds-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
-.ds-table th, .ds-table td { text-align: left; padding: 0.55rem 0.7rem; border-bottom: 1px solid var(--border); vertical-align: top; }
-.ds-table th { font-weight: 600; color: var(--fg-heading); background: var(--bg-code); }
+/* Reference Doc Subpage Layout */
+.doc-shell {
+  max-width: 1120px; margin: 0 auto; padding: 40px 24px 80px;
+  display: grid; grid-template-columns: minmax(0, 760px) 230px;
+  justify-content: center; gap: 48px;
+}
+@media (max-width: 980px) {
+  .doc-shell { grid-template-columns: minmax(0, 760px); }
+  .doc-toc { display: none; }
+}
+.doc-breadcrumb {
+  display: flex; align-items: center; gap: 8px; font-size: 13.5px;
+  color: var(--fg-muted); margin-bottom: 20px;
+}
+.doc-content h1 {
+  margin: 0 0 14px; font-family: var(--font-display);
+  font-size: clamp(2rem, 3.6vw, 2.6rem); font-weight: 700; letter-spacing: -0.025em;
+}
+.doc-content h2 {
+  font-family: var(--font-display); font-size: 1.5rem; font-weight: 600;
+  letter-spacing: -0.018em; margin: 40px 0 12px; padding-top: 24px;
+  border-top: 1px solid var(--border-subtle);
+}
+.doc-content h3 { font-size: 1.08rem; font-weight: 600; margin: 24px 0 8px; }
+.doc-content ul, .doc-content ol { padding-left: 22px; }
+.doc-content li { margin-bottom: 6px; color: var(--fg-secondary); }
+.doc-content p { color: var(--fg-secondary); }
+
+.xcode-block {
+  margin: 18px 0; border-radius: var(--radius-md); overflow: hidden;
+  border: 1px solid var(--border-subtle); background: var(--bg-card);
+  box-shadow: var(--shadow-card);
+}
+.xcode-block-bar {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 7px 14px; background: var(--bg-code-bar);
+  border-bottom: 1px solid var(--border-subtle);
+  font-family: var(--font-mono); font-size: 12px; color: var(--fg-muted);
+}
+
+.doc-table-wrap { overflow-x: auto; margin: 18px 0; border-radius: var(--radius-md); border: 1px solid var(--border-subtle); }
+.doc-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.doc-table th, .doc-table td { text-align: left; padding: 10px 14px; border-bottom: 1px solid var(--border-subtle); vertical-align: top; }
+.doc-table th { font-weight: 600; background: var(--bg-secondary); color: var(--fg); }
+.doc-table tr:last-child td { border-bottom: none; }
+
+.doc-toc { position: sticky; top: 76px; align-self: start; font-size: 13px; }
+.doc-toc-title {
+  font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em;
+  color: var(--fg-muted); margin-bottom: 10px;
+}
+.doc-toc ul { list-style: none; margin: 0; padding: 0; border-left: 1px solid var(--border-subtle); }
+.doc-toc a {
+  display: block; padding: 5px 0 5px 14px; color: var(--fg-muted);
+  border-left: 2px solid transparent; margin-left: -1px;
+}
+.doc-toc a:hover, .doc-toc a.active { color: var(--blue); border-left-color: var(--blue); text-decoration: none; }
 
 /* Footer */
-.ds-footer {
-  margin-top: 4rem; padding-top: 1.5rem; border-top: 1px solid var(--border);
-  display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.75rem;
-  font-size: 0.82rem; color: var(--fg-muted);
+.site-footer {
+  margin-top: 64px; padding: 28px 0 48px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 13px; color: var(--fg-muted);
+}
+.site-footer-inner {
+  max-width: 1220px; margin: 0 auto; padding: 0 24px;
+  display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px;
 }
 `;
 
-const LOGO_SVG = `<svg class="ds-logo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+const LOGO_SVG = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
   <ellipse cx="12" cy="5.5" rx="8" ry="3"/>
   <path d="M4 5.5v6.5c0 1.66 3.58 3 8 3s8-1.34 8-3V5.5"/>
   <path d="M4 12v6.5c0 1.66 3.58 3 8 3s8-1.34 8-3V12"/>
@@ -565,21 +936,76 @@ document.querySelectorAll('[data-copy]').forEach(function(btn) {
   });
 });
 
-document.querySelectorAll('.ds-tab').forEach(function(tab) {
+// Install segmented control
+document.querySelectorAll('.seg-btn').forEach(function(tab) {
   tab.addEventListener('click', function() {
     var id = tab.getAttribute('data-tab');
-    document.querySelectorAll('.ds-tab').forEach(function(t) {
+    document.querySelectorAll('.seg-btn').forEach(function(t) {
       t.setAttribute('aria-selected', t === tab ? 'true' : 'false');
     });
-    document.querySelectorAll('.ds-tab-panel').forEach(function(p) {
+    document.querySelectorAll('.seg-panel').forEach(function(p) {
       p.hidden = p.getAttribute('data-panel') !== id;
     });
   });
 });
 
-// Scroll-spy for sticky TOC
+// Section jump picker in navbar
+var picker = document.getElementById('section-picker');
+if (picker) {
+  picker.addEventListener('change', function() {
+    var el = document.querySelector(picker.value);
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+  var secEls = Array.from(document.querySelectorAll('section[data-nav-label]'));
+  var secObserver = new IntersectionObserver(function(entries) {
+    entries.forEach(function(e) {
+      if (e.isIntersecting) {
+        picker.value = '#' + e.target.id;
+      }
+    });
+  }, { rootMargin: '-15% 0px -70% 0px' });
+  secEls.forEach(function(s) { secObserver.observe(s); });
+}
+
+// Apple Tutorial Split-View Sync: click or scroll a step to update sticky Xcode code pane
+document.querySelectorAll('.tut-section[data-section-split]').forEach(function(section) {
+  var cards = Array.from(section.querySelectorAll('.step-card'));
+  var preview = section.querySelector('.tut-preview-col');
+  if (!cards.length || !preview) return;
+
+  function activateCard(card) {
+    var ruleNum = card.getAttribute('data-rule');
+    cards.forEach(function(c) { c.classList.toggle('is-active', c === card); });
+    preview.querySelectorAll('.preview-entry').forEach(function(entry) {
+      entry.hidden = entry.getAttribute('data-rule') !== ruleNum;
+    });
+  }
+
+  cards.forEach(function(card) {
+    card.addEventListener('click', function(e) {
+      if (e.target.closest('a, button')) return;
+      activateCard(card);
+    });
+  });
+
+  // Auto-sync as the user scrolls through steps on desktop
+  var stepObserver = new IntersectionObserver(function(entries) {
+    entries.forEach(function(e) {
+      if (e.isIntersecting) activateCard(e.target);
+    });
+  }, { rootMargin: '-28% 0px -52% 0px', threshold: 0.1 });
+  cards.forEach(function(c) { stepObserver.observe(c); });
+
+  // Respect direct hash links (#rule-17)
+  if (location.hash) {
+    var hashCard = section.querySelector(location.hash);
+    if (hashCard && hashCard.classList.contains('step-card')) activateCard(hashCard);
+  }
+});
+
+// Scroll-spy for doc subpage TOC
 (function() {
-  var links = Array.from(document.querySelectorAll('.ds-toc a'));
+  var links = Array.from(document.querySelectorAll('.doc-toc a'));
   if (!links.length) return;
   var targets = links.map(function(a) { return document.querySelector(a.getAttribute('href')); }).filter(Boolean);
   var observer = new IntersectionObserver(function(entries) {
@@ -593,12 +1019,33 @@ document.querySelectorAll('.ds-tab').forEach(function(tab) {
 })();
 </script>`;
 
-function layout({ title, description, homeHref, rawMdHref, bodyHtml, tocItems }) {
-  const tocHtml = tocItems.length
-    ? `<aside class="ds-toc" aria-label="On this page">
-        <div class="ds-toc-title">On this page</div>
-        <ul>${tocItems.map((t) => `<li><a href="#${t.id}">${escapeHtml(t.title)}</a></li>`).join("")}</ul>
-      </aside>`
+function renderDiffPanels(ex, ruleNum) {
+  if (!ex) return "";
+  return `
+    <div class="diff-panel diff-panel-avoid">
+      <div class="diff-panel-head">
+        <span class="diff-tag">✕ Avoid</span>
+        <span class="diff-caption">${inlineMd(ex.avoidLabel)}</span>
+      </div>
+      <pre class="xcode-pre"><code>${renderCodeLines(ex.avoid)}</code></pre>
+    </div>
+    <div class="diff-panel diff-panel-use">
+      <div class="diff-panel-head">
+        <span class="diff-tag">✓ Use</span>
+        <span class="diff-caption">${inlineMd(ex.useLabel)}</span>
+        <button class="apple-copy-btn" type="button" data-copy="${escapeHtml(ex.use)}">Copy</button>
+      </div>
+      <pre class="xcode-pre"><code>${renderCodeLines(ex.use)}</code></pre>
+    </div>
+  `;
+}
+
+function renderShell({ title, description, homeHref, rawMdHref, pickerOptions, bodyHtml }) {
+  const pickerHtml = pickerOptions?.length
+    ? `<span class="tut-nav-sep" aria-hidden="true">/</span>
+       <select id="section-picker" class="tut-picker" aria-label="Jump to section">
+         ${pickerOptions.map((o) => `<option value="#${o.id}">${escapeHtml(o.label)}</option>`).join("")}
+       </select>`
     : "";
 
   return `<!doctype html>
@@ -608,37 +1055,35 @@ function layout({ title, description, homeHref, rawMdHref, bodyHtml, tocItems })
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>${escapeHtml(title)}</title>
   <meta name="description" content="${escapeHtml(description)}" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400..600;1,6..72,400&display=swap" rel="stylesheet" />
   ${THEME_INIT_SCRIPT}
   <style>${CSS}</style>
 </head>
 <body>
-  <header class="ds-bar">
-    <div class="ds-bar-inner">
-      <a class="ds-mark" href="${homeHref}">
-        ${LOGO_SVG}
-        <span>${SITE_NAME}</span>
-      </a>
-      <div class="ds-bar-right">
-        <a class="ds-bar-link" href="${rawMdHref}">Markdown</a>
-        <a class="ds-bar-link" href="${REPO_URL}" target="_blank" rel="noreferrer noopener">GitHub</a>
-        <button id="theme-toggle" class="ds-theme-btn" type="button" aria-label="Toggle color theme" title="Toggle light/dark theme">◐</button>
+  <header class="tut-nav">
+    <div class="tut-nav-inner">
+      <div class="tut-nav-left">
+        <a class="tut-brand" href="${homeHref}">
+          <span class="tut-brand-icon">${LOGO_SVG}</span>
+          <span>${SITE_NAME}</span>
+        </a>
+        ${pickerHtml}
+      </div>
+      <div class="tut-nav-right">
+        <a class="tut-nav-link" href="${rawMdHref}">Markdown</a>
+        <a class="tut-nav-link" href="${REPO_URL}" target="_blank" rel="noreferrer noopener">GitHub</a>
+        <button id="theme-toggle" class="tut-theme-btn" type="button" aria-label="Toggle color theme" title="Toggle light/dark mode">◐</button>
       </div>
     </div>
   </header>
 
-  <div class="ds-shell">
-    <main class="ds-article">
-      ${bodyHtml}
-      <footer class="ds-footer">
-        <span>${SITE_NAME} (<code>${BRAND_DOMAIN}</code>) · MIT License</span>
-        <span>Core Data &amp; SwiftData · Verified against iOS 27 SDK · <a href="${REPO_URL}" target="_blank" rel="noreferrer noopener">Source on GitHub</a></span>
-      </footer>
-    </main>
-    ${tocHtml}
-  </div>
+  ${bodyHtml}
+
+  <footer class="site-footer">
+    <div class="site-footer-inner">
+      <span>${SITE_NAME} (<code>${BRAND_DOMAIN}</code>) · MIT License</span>
+      <span>Core Data &amp; SwiftData · Verified against iOS 27 SDK · <a href="${REPO_URL}" target="_blank" rel="noreferrer noopener">Source on GitHub</a></span>
+    </div>
+  </footer>
   ${CLIENT_SCRIPT}
 </body>
 </html>`;
@@ -654,9 +1099,9 @@ function build() {
   const examples = JSON.parse(fs.readFileSync(EXAMPLES_JSON, "utf8"));
   const categories = parseSkillRules(skillText);
 
-  // Copy raw SKILL.md as index.md, copy references/ for agent link resolution, & generate llms.txt
   fs.writeFileSync(path.join(DIST_DIR, "index.md"), skillText);
   fs.cpSync(REFS_DIR, path.join(DIST_DIR, "references"), { recursive: true });
+
   const llmsLines = [
     `# ${SITE_NAME} (${BRAND_DOMAIN})`,
     "",
@@ -674,7 +1119,6 @@ function build() {
   ];
   fs.writeFileSync(path.join(DIST_DIR, "llms.txt"), llmsLines.join("\n"));
 
-  // Build Install tabs
   const installTabs = [
     { id: "skills", label: "npx skills", cmd: "npx skills add nuno-vieira/coredatadeslop" },
     { id: "claude", label: "Claude Code", cmd: "/plugin install coredatadeslop --marketplace nuno-vieira/coredatadeslop" },
@@ -682,195 +1126,229 @@ function build() {
     { id: "prompt", label: "Prompt URL", cmd: "Audit our Core Data & SwiftData layer with https://nuno-vieira.github.io/coredatadeslop/index.md" },
   ];
 
-  const examplePrompts = `# PR or branch diff review
-Audit the Core Data and SwiftData changes in this branch with coredatadeslop.
+  const promptSamples = [
+    { label: "Audit PR diff", text: "Audit the Core Data and SwiftData changes in this branch with coredatadeslop." },
+    { label: "Full persistence audit", text: "Audit our Core Data layer with coredatadeslop and rank confirmed defects." },
+    { label: "Design schema & migration", text: "Design a Core Data model, NSStagedMigrationManager plan, and Swift 6 boundary with coredatadeslop." },
+  ];
 
-# Full persistence audit
-Audit our Core Data layer with coredatadeslop and rank confirmed defects.
-
-# Schema, migration & concurrency design
-Design a Core Data model, NSStagedMigrationManager plan, and Swift 6 boundary with coredatadeslop.`;
-
-  const installHtml = `
-    <section id="install" class="ds-section">
-      <div class="ds-section-head">
-        <h2>Install</h2>
-        <span class="ds-range">Cursor · Claude Code · Codex</span>
+  const heroHtml = `
+    <section class="hero-wrap">
+      <div class="hero-inner">
+        <div class="hero-eyebrow">Apple Persistence · Agent Skill &amp; Field Guide</div>
+        <h1 class="hero-title">${SITE_NAME}</h1>
+        <p class="hero-lead">${escapeHtml(TAGLINE)}</p>
+        <div class="hero-meta">
+          <span class="hero-chip">30 Core Rules</span>
+          <span class="hero-chip">Core Data &amp; SwiftData</span>
+          <span class="hero-chip">Swift 6.2 · iOS 14–27</span>
+          <span class="hero-chip">5 Extension Packs</span>
+        </div>
+        <div class="hero-actions">
+          <a class="pill-btn pill-btn-primary" href="#${categories[0].id}">Start Walkthrough</a>
+          <a class="pill-btn pill-btn-ghost" href="index.md">View as Markdown ↗</a>
+          <button class="pill-btn pill-btn-ghost" type="button" data-copy="npx skills add nuno-vieira/coredatadeslop">Copy Install Command</button>
+        </div>
       </div>
-      <div class="ds-tabs" role="tablist">
-        ${installTabs
-          .map(
-            (t, idx) =>
-              `<button class="ds-tab" role="tab" data-tab="${t.id}" aria-selected="${idx === 0 ? "true" : "false"}">${escapeHtml(t.label)}</button>`
-          )
-          .join("")}
-      </div>
-      ${installTabs
-        .map(
-          (t, idx) => `
-        <div class="ds-tab-panel" data-panel="${t.id}" ${idx === 0 ? "" : "hidden"}>
-          <div class="ds-cmd-box">
-            <code>${escapeHtml(t.cmd)}</code>
-            <button class="ds-copy" type="button" data-copy="${escapeHtml(t.cmd)}">Copy</button>
-          </div>
-        </div>`
-        )
-        .join("")}
-      <p style="margin:1.25rem 0 0.45rem; font-size:0.85rem; color:var(--fg-muted); display:flex; justify-content:space-between; align-items:center;">
-        <span>Example prompts</span>
-        <button class="ds-copy" type="button" data-copy="${escapeHtml(examplePrompts)}">Copy prompts</button>
-      </p>
-      <pre class="ds-code"><code>${escapeHtml(examplePrompts)}</code></pre>
     </section>
   `;
 
-  // Build rule sections
+  const installHtml = `
+    <div class="page-container">
+      <section id="install" class="install-band" data-nav-label="Install Skill">
+        <div class="install-top">
+          <h2 class="install-heading">Install for Cursor, Claude Code &amp; Codex</h2>
+          <div class="seg-control" role="tablist">
+            ${installTabs
+              .map(
+                (t, idx) =>
+                  `<button class="seg-btn" role="tab" data-tab="${t.id}" aria-selected="${idx === 0 ? "true" : "false"}">${escapeHtml(t.label)}</button>`
+              )
+              .join("")}
+          </div>
+        </div>
+        ${installTabs
+          .map(
+            (t, idx) => `
+          <div class="seg-panel" data-panel="${t.id}" ${idx === 0 ? "" : "hidden"}>
+            <div class="cmd-bar">
+              <code>${escapeHtml(t.cmd)}</code>
+              <button class="apple-copy-btn" type="button" data-copy="${escapeHtml(t.cmd)}">Copy</button>
+            </div>
+          </div>`
+          )
+          .join("")}
+        <div class="prompt-chips">
+          <span>Try a prompt:</span>
+          ${promptSamples
+            .map(
+              (p) =>
+                `<button class="prompt-chip" type="button" data-copy="${escapeHtml(p.text)}" title="${escapeHtml(p.text)}">⌘ ${escapeHtml(p.label)}</button>`
+            )
+            .join("")}
+        </div>
+      </section>
+    </div>
+  `;
+
+  // Split-pane sections matching Apple Develop in Swift tutorials
   const sectionsHtml = categories
-    .map((cat) => {
+    .map((cat, idx) => {
+      const guide = CORE_GUIDES[idx];
+      const sectionNo = idx + 1;
       const first = String(cat.rules[0].num).padStart(2, "0");
       const last = String(cat.rules[cat.rules.length - 1].num).padStart(2, "0");
-      const rulesHtml = cat.rules
-        .map((r) => {
+
+      const stepsHtml = cat.rules
+        .map((r, rIdx) => {
           const pad = String(r.num).padStart(2, "0");
           const ex = examples[String(r.num)];
-          const diffHtml = ex
-            ? `<div class="ds-diff">
-                <div class="ds-pane ds-pane-avoid">
-                  <div class="ds-pane-head">
-                    <span class="ds-pane-label">Avoid</span>
-                    <span aria-hidden="true">—</span>
-                    <span class="ds-pane-caption">${inlineMd(ex.avoidLabel)}</span>
-                  </div>
-                  <pre><code>${highlightCode(ex.avoid)}</code></pre>
-                </div>
-                <div class="ds-pane ds-pane-use">
-                  <div class="ds-pane-head">
-                    <span class="ds-pane-label">Use</span>
-                    <span aria-hidden="true">—</span>
-                    <span class="ds-pane-caption">${inlineMd(ex.useLabel)}</span>
-                  </div>
-                  <pre><code>${highlightCode(ex.use)}</code></pre>
-                </div>
-              </div>`
-            : "";
-
           return `
-            <div class="ds-rule" id="rule-${pad}">
-              <div class="ds-rule-head">
-                <h3 class="ds-rule-title">${r.num}. ${inlineMd(r.title)}</h3>
-                <span class="ds-rule-meta">
-                  <span class="ds-pill ds-pill-${r.tag}">${r.tag}</span>
-                  <a class="ds-anchor" href="#rule-${pad}">#${pad}</a>
+            <article class="step-card ${rIdx === 0 ? "is-active" : ""}" id="rule-${pad}" data-rule="${r.num}">
+              <div class="step-top">
+                <span class="step-label">Rule ${r.num}</span>
+                <span class="step-badges">
+                  <span class="badge-pill badge-${r.tag}">${r.tag}</span>
+                  <a class="step-hash" href="#rule-${pad}" title="Permalink to Rule ${r.num}">#${pad}</a>
                 </span>
               </div>
-              <p class="ds-rule-body">${inlineMd(r.body)}</p>
-              ${diffHtml}
+              <h3 class="step-title">${inlineMd(r.title)}</h3>
+              <p class="step-body">${inlineMd(r.body)}</p>
+              <div class="mobile-diff">
+                <div class="xcode-panes" style="padding:0;">${renderDiffPanels(ex, r.num)}</div>
+              </div>
+            </article>`;
+        })
+        .join("");
+
+      const previewEntriesHtml = cat.rules
+        .map((r, rIdx) => {
+          const ex = examples[String(r.num)];
+          const filename = RULE_FILENAMES[r.num] || `Rule${r.num}.swift`;
+          return `
+            <div class="preview-entry" data-rule="${r.num}" ${rIdx === 0 ? "" : "hidden"}>
+              <div class="xcode-chrome">
+                <span class="xcode-dots" aria-hidden="true">
+                  <span class="xcode-dot dot-r"></span>
+                  <span class="xcode-dot dot-y"></span>
+                  <span class="xcode-dot dot-g"></span>
+                </span>
+                <span class="xcode-file">${escapeHtml(filename)}</span>
+                <span class="xcode-step-indicator">Rule ${r.num} of 30</span>
+              </div>
+              <div class="xcode-panes">
+                ${renderDiffPanels(ex, r.num)}
+              </div>
             </div>`;
         })
         .join("");
 
       return `
-        <section id="${cat.id}" class="ds-section">
-          <div class="ds-section-head">
-            <h2>${escapeHtml(cat.title)}</h2>
-            <span class="ds-range">${first}–${last}</span>
-          </div>
-          ${rulesHtml}
-        </section>`;
+        <div class="page-container">
+          <section id="${cat.id}" class="tut-section" data-section-split="true" data-nav-label="Section ${sectionNo} · ${cat.title}">
+            <div class="tut-section-header">
+              <div>
+                <div class="tut-section-eyebrow">Section ${sectionNo} · Rules ${first}–${last}</div>
+                <h2 class="tut-section-title">${escapeHtml(cat.title)}</h2>
+              </div>
+              ${
+                guide
+                  ? `<a class="tut-section-guide-link" href="guides/${guide.slug}.html">Read ${escapeHtml(guide.title)} Guide →</a>`
+                  : ""
+              }
+            </div>
+            <div class="tut-split">
+              <div class="tut-steps-col">${stepsHtml}</div>
+              <div class="tut-preview-col">
+                <div class="xcode-window">${previewEntriesHtml}</div>
+              </div>
+            </div>
+          </section>
+        </div>`;
     })
     .join("");
 
-  // Build Guides & Extension Packs section
-  const packsHtml = `
-    <section id="reference-guides" class="ds-section">
-      <div class="ds-section-head">
-        <h2>Core Reference Guides</h2>
-        <span class="ds-range">Find &amp; Clear audit filters</span>
-      </div>
-      <div class="ds-grid">
-        ${CORE_GUIDES.map(
-          (g) => `
-          <a class="ds-card" href="guides/${g.slug}.html">
-            <div class="ds-card-top">
-              <span class="ds-card-title">${escapeHtml(g.title)}</span>
-              <span class="ds-card-badge">Rules ${escapeHtml(g.rules)}</span>
-            </div>
-            <span class="ds-card-desc">${escapeHtml(g.summary)}</span>
-          </a>`
-        ).join("")}
-      </div>
-    </section>
+  const resourcesHtml = `
+    <div class="page-container">
+      <section id="reference-guides" class="tut-section" data-nav-label="Core Reference Guides">
+        <div class="tut-section-header">
+          <div>
+            <div class="tut-section-eyebrow">Deep Dives · Audit &amp; Design Filters</div>
+            <h2 class="tut-section-title">Core Reference Guides</h2>
+          </div>
+        </div>
+        <div class="cards-grid">
+          ${CORE_GUIDES.map(
+            (g) => `
+            <a class="apple-card" href="guides/${g.slug}.html">
+              <div>
+                <div class="apple-card-top">
+                  <span class="apple-card-title">${escapeHtml(g.title)}</span>
+                  <span class="apple-card-badge">Rules ${escapeHtml(g.rules)}</span>
+                </div>
+                <p class="apple-card-desc">${escapeHtml(g.summary)}</p>
+              </div>
+              <span class="apple-card-cta">Open guide →</span>
+            </a>`
+          ).join("")}
+        </div>
+      </section>
 
-    <section id="extension-packs" class="ds-section">
-      <div class="ds-section-head">
-        <h2>Extension Packs</h2>
-        <span class="ds-range">Swift 6.2 · iOS 26–27 · SwiftData · CloudKit</span>
-      </div>
-      <div class="ds-grid">
-        ${EXTENSION_PACKS.map(
-          (p) => `
-          <a class="ds-card" href="packs/${p.slug}.html">
-            <div class="ds-card-top">
-              <span class="ds-card-title">${escapeHtml(p.title)}</span>
-              <span class="ds-card-badge">${escapeHtml(p.badge)}</span>
-            </div>
-            <span class="ds-card-desc">${escapeHtml(p.summary)}</span>
-          </a>`
-        ).join("")}
-      </div>
-    </section>
+      <section id="extension-packs" class="tut-section" data-nav-label="Extension Packs">
+        <div class="tut-section-header">
+          <div>
+            <div class="tut-section-eyebrow">Specialized Packs · iOS 17–27</div>
+            <h2 class="tut-section-title">Extension Packs</h2>
+          </div>
+        </div>
+        <div class="cards-grid">
+          ${EXTENSION_PACKS.map(
+            (p) => `
+            <a class="apple-card" href="packs/${p.slug}.html">
+              <div>
+                <div class="apple-card-top">
+                  <span class="apple-card-title">${escapeHtml(p.title)}</span>
+                  <span class="apple-card-badge">${escapeHtml(p.badge)}</span>
+                </div>
+                <p class="apple-card-desc">${escapeHtml(p.summary)}</p>
+              </div>
+              <span class="apple-card-cta">Open pack →</span>
+            </a>`
+          ).join("")}
+        </div>
+      </section>
+    </div>
   `;
 
-  const landingBody = `
-    <header>
-      <h1>${SITE_NAME}</h1>
-      <p class="ds-subtitle">${escapeHtml(TAGLINE)}</p>
-      <dl class="ds-spec">
-        <div><dt>Rules</dt><dd>30 core rules</dd></div>
-        <div><dt>Platforms</dt><dd>Core Data &amp; SwiftData (iOS 14–27)</dd></div>
-        <div><dt>Extension packs</dt><dd><a href="#extension-packs">5 specialized packs</a></dd></div>
-        <div><dt>Source</dt><dd><a href="index.md">Markdown</a> · <a href="llms.txt">llms.txt</a></dd></div>
-      </dl>
-      <div class="ds-actions">
-        <a class="ds-btn ds-btn-primary" href="index.md">View as Markdown ↗</a>
-        <button class="ds-btn" type="button" data-copy="npx skills add nuno-vieira/coredatadeslop">Copy install command</button>
-        <a class="ds-btn" href="${REPO_URL}" target="_blank" rel="noreferrer noopener">GitHub ↗</a>
-      </div>
-    </header>
-    ${installHtml}
-    ${sectionsHtml}
-    ${packsHtml}
-  `;
-
-  const landingToc = [
-    { id: "install", title: "Install" },
-    ...categories.map((c) => ({ id: c.id, title: c.title })),
-    { id: "reference-guides", title: "Core Reference Guides" },
-    { id: "extension-packs", title: "Extension Packs" },
+  const pickerOptions = [
+    { id: "install", label: "Install Skill" },
+    ...categories.map((c, idx) => ({ id: c.id, label: `Section ${idx + 1} · ${c.title}` })),
+    { id: "reference-guides", label: "Core Reference Guides" },
+    { id: "extension-packs", label: "Extension Packs" },
   ];
 
-  fs.writeFileSync(
-    path.join(DIST_DIR, "index.html"),
-    layout({
-      title: `${SITE_NAME} — Core Data & SwiftData rules for iOS 14–27`,
-      description: TAGLINE,
-      homeHref: "./",
-      rawMdHref: "index.md",
-      bodyHtml: landingBody,
-      tocItems: landingToc,
-    })
-  );
+  const landingHtml = renderShell({
+    title: `${SITE_NAME} — Core Data & SwiftData rules for iOS 14–27`,
+    description: TAGLINE,
+    homeHref: "./",
+    rawMdHref: "index.md",
+    pickerOptions,
+    bodyHtml: heroHtml + installHtml + sectionsHtml + resourcesHtml,
+  });
 
-  // Render Core Guides and Extension Packs
+  // Sanity-check that syntax highlighting didn't corrupt keywords into numbers
+  if (landingHtml.includes("\u0000") || !landingHtml.includes('<span class="tok-kw">let</span>')) {
+    throw new Error("Syntax highlighter sanity check failed!");
+  }
+
+  fs.writeFileSync(path.join(DIST_DIR, "index.html"), landingHtml);
+
   const rewriteRefLinks = (inPack) => (text) =>
     text.replace(/\]\(([^)]+\.md(?:#[^)]*)?)\)/g, (full, target) => {
       const [filePart, anchor] = target.split("#");
       const hash = anchor ? `#${anchor}` : "";
       const base = path.basename(filePart, ".md");
-      if (filePart.startsWith("pack/")) {
-        return `](${inPack ? `${base}.html` : `../packs/${base}.html`}${hash})`;
-      }
-      if (EXTENSION_PACKS.some((p) => p.slug === base)) {
+      if (filePart.startsWith("pack/") || EXTENSION_PACKS.some((p) => p.slug === base)) {
         return `](${inPack ? `${base}.html` : `../packs/${base}.html`}${hash})`;
       }
       if (CORE_GUIDES.some((g) => g.slug === base)) {
@@ -879,63 +1357,80 @@ Design a Core Data model, NSStagedMigrationManager plan, and Swift 6 boundary wi
       return full;
     });
 
+  const renderDocPage = (title, summary, raw, outHtmlPath, outMdPath, rawMdName, inPack) => {
+    fs.writeFileSync(outMdPath, raw);
+    const { html, toc } = renderMarkdownDoc(raw, rewriteRefLinks(inPack));
+    const tocHtml = toc.length
+      ? `<aside class="doc-toc" aria-label="On this page">
+           <div class="doc-toc-title">On this page</div>
+           <ul>${toc.map((t) => `<li><a href="#${t.id}">${escapeHtml(t.title)}</a></li>`).join("")}</ul>
+         </aside>`
+      : "";
+    const bodyHtml = `
+      <div class="doc-shell">
+        <article class="doc-content">
+          <div class="doc-breadcrumb">
+            <a href="../">← All 30 Rules</a>
+            <span aria-hidden="true">·</span>
+            <a href="${rawMdName}">Raw Markdown</a>
+          </div>
+          ${html}
+        </article>
+        ${tocHtml}
+      </div>`;
+    fs.writeFileSync(
+      outHtmlPath,
+      renderShell({
+        title: `${title} — ${SITE_NAME}`,
+        description: summary,
+        homeHref: "../",
+        rawMdHref: rawMdName,
+        pickerOptions: [],
+        bodyHtml,
+      })
+    );
+  };
+
   for (const g of CORE_GUIDES) {
     const raw = fs.readFileSync(path.join(REFS_DIR, g.file), "utf8");
-    fs.writeFileSync(path.join(DIST_DIR, "guides", `${g.slug}.md`), raw);
-    const { html, toc } = renderMarkdownDoc(raw, rewriteRefLinks(false));
-    const docBody = `
-      <p style="margin:0 0 1.25rem; font-size:0.85rem;"><a href="../">← Back to all 30 rules</a> · <a href="${g.slug}.md">Raw Markdown</a></p>
-      <div class="ds-doc">${html}</div>
-    `;
-    fs.writeFileSync(
+    renderDocPage(
+      g.title,
+      g.summary,
+      raw,
       path.join(DIST_DIR, "guides", `${g.slug}.html`),
-      layout({
-        title: `${g.title} — ${SITE_NAME}`,
-        description: g.summary,
-        homeHref: "../",
-        rawMdHref: `${g.slug}.md`,
-        bodyHtml: docBody,
-        tocItems: toc,
-      })
+      path.join(DIST_DIR, "guides", `${g.slug}.md`),
+      `${g.slug}.md`,
+      false
     );
   }
 
   for (const p of EXTENSION_PACKS) {
     const raw = fs.readFileSync(path.join(REFS_DIR, p.file), "utf8");
-    fs.writeFileSync(path.join(DIST_DIR, "packs", `${p.slug}.md`), raw);
-    const { html, toc } = renderMarkdownDoc(raw, rewriteRefLinks(true));
-    const docBody = `
-      <p style="margin:0 0 1.25rem; font-size:0.85rem;"><a href="../">← Back to all 30 rules</a> · <a href="${p.slug}.md">Raw Markdown</a></p>
-      <div class="ds-doc">${html}</div>
-    `;
-    fs.writeFileSync(
+    renderDocPage(
+      p.title,
+      p.summary,
+      raw,
       path.join(DIST_DIR, "packs", `${p.slug}.html`),
-      layout({
-        title: `${p.title} — ${SITE_NAME}`,
-        description: p.summary,
-        homeHref: "../",
-        rawMdHref: `${p.slug}.md`,
-        bodyHtml: docBody,
-        tocItems: toc,
-      })
+      path.join(DIST_DIR, "packs", `${p.slug}.md`),
+      `${p.slug}.md`,
+      true
     );
   }
 
-  // Simple 404 page
   fs.writeFileSync(
     path.join(DIST_DIR, "404.html"),
-    layout({
+    renderShell({
       title: `Not Found — ${SITE_NAME}`,
       description: TAGLINE,
       homeHref: "./",
       rawMdHref: "index.md",
-      bodyHtml: `<h1>Page not found</h1><p class="ds-subtitle">Return to <a href="./">${SITE_NAME}</a> or inspect <a href="index.md">SKILL.md</a>.</p>`,
-      tocItems: [],
+      pickerOptions: [],
+      bodyHtml: `<div class="page-container" style="padding:80px 24px;"><h1>Page not found</h1><p>Return to <a href="./">${SITE_NAME}</a> or inspect <a href="index.md">SKILL.md</a>.</p></div>`,
     })
   );
 
   console.log(
-    `OK: built site in dist/ (index.html, index.md, llms.txt, ${CORE_GUIDES.length} guides, ${EXTENSION_PACKS.length} packs)`
+    `OK: built Apple-styled site in dist/ (index.html, index.md, llms.txt, ${CORE_GUIDES.length} guides, ${EXTENSION_PACKS.length} packs)`
   );
 }
 
