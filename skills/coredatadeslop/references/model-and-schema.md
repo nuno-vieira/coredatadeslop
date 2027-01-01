@@ -62,7 +62,7 @@ Configure derived attributes in `.xcdatamodel` so SQLite/Core Data maintains the
 | Denormalized parent property | `category.name` | Copying `category.name` on every update |
 | Diacritic/case-folded search key | `canonical:(name)` | Duplicate Swift normalizers + slow `CONTAINS[cd]` |
 | Last-modified timestamp | `now()` | Remembering to bump `updatedAt` in every writer |
-| Related sum | `@sum.articles.views` | Maintaining cached totals in Swift |
+| Related sum | `articles.views.@sum` | Maintaining cached totals in Swift |
 
 - Derived attributes are updated **on save or refresh**, not live in memory before save. Never assign to a derived attribute manually.
 - Avoid paired flags like `isArchived: Bool` alongside `archivedAt: Date?` — store `archivedAt` alone and derive `var isArchived: Bool { archivedAt != nil }` in Swift, or validate consistency in `validateFor*`.
@@ -112,11 +112,12 @@ bg.mergePolicy = NSMergePolicy.mergeByPropertyObjectTrump
 viewContext.mergePolicy = NSMergePolicy.mergeByPropertyStoreTrump
 ```
 
-- **Direction matters:** `NSMergePolicy.mergeByPropertyStoreTrump` discards incoming conflicting property values in favor of what is already in SQLite; `NSMergePolicy.mergeByPropertyObjectTrump` overwrites stored values with the new object's properties (what server-sync upserts almost always want).
+- **Direction matters:** `NSMergePolicy.mergeByPropertyStoreTrump` discards incoming conflicting property values in favor of what is already in SQLite; `NSMergePolicy.mergeByPropertyObjectTrump` overwrites stored values with the new object's properties (what server-sync upserts want when the payload carries every attribute).
+- **Partial payloads lose data:** An upsert through `save()` writes the *whole* new object, so attributes the import never set (`isFavorite`, a local note, an ID minted in `awakeFromInsert`) go back to `nil`/default and unset to-one relationships are cleared. Fetch existing rows with one `IN %@` query and update them, or use `NSBatchInsertRequest` under the same policy, which only writes the keys you pass.
 - **CloudKit conflict:** Unique constraints are **unsupported** in `NSPersistentCloudKitContainer` configurations. Deduplicate CloudKit records asynchronously via Persistent History or deterministic IDs instead ([pack/cloudkit.md](pack/cloudkit.md)).
 - **SQLite NULL behavior:** A unique constraint on nullable attributes allows multiple `NULL` rows in SQLite. Make constrained attributes non-optional (or enforce non-nil in validation).
-- **Find:** `uniquenessConstraints` in `.xcdatamodel/contents` while any writer context leaves `mergePolicy` unset (defaults to `NSMergePolicy.error`), uses `mergeByPropertyStoreTrump` on a sync upsert context, or lives in a `usedWithCloudKit="YES"` configuration.
-- **Clear:** Contexts that intentionally use `NSMergePolicy.error` and catch `CocoaError.managedObjectConstraintMerge` (`error.persistentStoreSaveConflicts`) to resolve conflicts explicitly.
+- **Find:** `uniquenessConstraints` in `.xcdatamodel/contents` while any writer context leaves `mergePolicy` unset (defaults to `NSMergePolicy.error`), uses `mergeByPropertyStoreTrump` on a sync upsert context, inserts partial payloads under `mergeByPropertyObjectTrump` on an entity with local-only attributes, or lives in a `usedWithCloudKit="YES"` configuration.
+- **Clear:** Contexts that intentionally use `NSMergePolicy.error` and catch `CocoaError.managedObjectConstraintMerge` (`userInfo[NSPersistentStoreSaveConflictsErrorKey] as? [NSConstraintConflict]`; the typed `persistentStoreSaveConflicts` is `nil` here) to resolve conflicts explicitly.
 
 ## `NSSecureCoding` transformables and binary blobs (#5)
 
@@ -155,6 +156,6 @@ Storing images, PDFs, or audio blobs inline in SQLite inflates database pages, b
 - **Money & exact decimals:** Use `Decimal` (`NSDecimalNumber`) or `Integer 64` minor units (cents). Never store currency in `Double` or `Float`.
 - **Integer widths:** Use `Integer 64` for timestamps-in-ms, byte counts, snowflake IDs, or external 64-bit server IDs (`Integer 16`/`Integer 32` silently overflow).
 - **Dates:** Core Data's `Date` attribute stores a UTC `TimeInterval` (seconds since 2001-01-01 reference date). Store instants in `Date`, never formatted local-timezone strings. Note sub-microsecond precision limits if used as strict tiebreakers.
-- **Model vs Swift optionality:** Core Data's `.xcdatamodel` `Optional` flag is a *save-time* validation rule, not a compile-time initializer guarantee. Avoid non-optional `@NSManaged var foo: String` backed by an optional `.xcdatamodel` attribute — reading a `nil` row crashes at runtime with a Swift bridging fatal error.
+- **Model vs Swift optionality:** Core Data's `.xcdatamodel` `Optional` flag is a *save-time* validation rule, not a compile-time initializer guarantee. Avoid non-optional `@NSManaged var foo: String` backed by an optional `.xcdatamodel` attribute — reading a `nil` row through `String` silently gives `""`, so missing data goes unnoticed.
 - **Find:** `attributeType="Double"` or `"Float"` on `price*`/`amount*`/`balance*`; `attributeType="Integer 16"` or `"Integer 32"` on external IDs or byte counters; non-optional `@NSManaged` properties whose `.xcdatamodel` attribute has `optional="YES"` and no default value.
 - **Clear:** Non-optional `@NSManaged` properties whose `.xcdatamodel` attribute is `optional="NO"` with a non-nil default or guaranteed assignment in `awakeFromInsert()`.

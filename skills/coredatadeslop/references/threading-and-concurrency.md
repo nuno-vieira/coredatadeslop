@@ -70,8 +70,8 @@ func loadArticleIDs() async throws -> [NSManagedObjectID] {
 
 Three recurring `NSManagedObjectID` traps:
 
-1. **Temporary object IDs:** A newly inserted `NSManagedObject`'s `objectID.isTemporaryID` is `true` until `context.save()` or `try context.obtainPermanentIDs(for: [obj])` runs. Passing a temporary ID to another context fails to resolve!
-2. **`object(with:)` vs `existingObject(with:)`:** `context.object(with: id)` **never throws** — if the row was deleted in another context, it still returns a fault that crashes later with `NSObjectInaccessibleException` on property access. Use `try context.existingObject(with: id)` whenever the object might have been deleted, or `registeredObject(for: id)` to check only already-loaded objects.
+1. **Temporary object IDs:** A newly inserted `NSManagedObject`'s `objectID.isTemporaryID` is `true` until `context.save()` or `try context.obtainPermanentIDs(for: [obj])` runs. Saving a *child* context doesn't make it permanent. Passing a temporary ID to another context fails to resolve!
+2. **`object(with:)` vs `existingObject(with:)`:** `context.object(with: id)` **never throws** — if the row was deleted in another context, it still returns a fault, and by default (`shouldDeleteInaccessibleFaults == true`) reading it gives `nil`/`0` for every attribute and `isDeleted == true` instead of an error. Use `try context.existingObject(with: id)` whenever the object might have been deleted, or `registeredObject(for: id)` to check only already-loaded objects.
 3. **String-encoded object IDs `[iOS 18+]`:** When restoring an object ID persisted as a URI string (e.g. from deep links or Spotlight), use `coordinator.managedObjectID(for: uriString)` `[iOS 18+]` (or `URL(string:)` → `coordinator.managedObjectID(forURIRepresentation:)` on older OSes).
 
 - **Find:** `perform { ... -> [SomeManagedObject] }` or `performBackgroundTask` returning an `NSManagedObject` subclass; `objectID` passed across contexts before `save()`/`obtainPermanentIDs(for:)`; `context.object(with:)` followed by unguarded property reads on cross-context IDs.
@@ -102,7 +102,8 @@ On **iOS 27 / macOS 27+**, Core Data publishes strongly-typed `NotificationCente
 
 ```swift
 // Good [iOS 27+]: type-safe, Sendable AsyncMessage for remote store changes
-let token = NotificationCenter.default.addObserver(
+// Store the token in a property: observation ends as soon as it is deallocated
+remoteChangeToken = NotificationCenter.default.addObserver(
     of: container.persistentStoreCoordinator,
     for: .remoteChange
 ) { message in
@@ -114,5 +115,5 @@ let token = NotificationCenter.default.addObserver(
 Choose the right message isolation:
 - **Background / cross-actor safe (`AsyncMessage`):** `NSPersistentStoreCoordinator.RemoteChangeMessage` (`.remoteChange`), `.storesDidChangeAsync`, `NSPersistentCloudKitContainer.EventChangedMessage` (`.eventChanged`), `NSManagedObjectContext.DidSaveObjectIDsAsyncMessage` (`.didSaveObjectIDsAsync`), `.didMergeChangesAsync`, `NSCoreDataCoreSpotlightDelegate.IndexDidUpdateMessage` (`.indexDidUpdate`).
 - **`@MainActor` only (`MainActorMessage`):** `NSManagedObjectContext.WillSaveMessage` (`.willSave`), `.didSave`, `.objectsDidChange` (carry `Set<NSManagedObject>` — only observe on `viewContext`!), `.didSaveObjectIDs`, `.didMergeChanges`, `.storesDidChange`.
-- **Find:** On iOS 27+ targets, legacy `NotificationCenter.default.addObserver` unpacking `NSInsertedObjectsKey` / `NSPersistentCloudKitContainer.eventNotificationUserInfoKey` with `as?` casts; observing `.didSave` or `.objectsDidChange` on a private-queue context.
+- **Find:** On iOS 27+ targets, legacy `NotificationCenter.default.addObserver` unpacking `NSInsertedObjectsKey` / `NSPersistentCloudKitContainer.eventNotificationUserInfoKey` with `as?` casts; observing `.didSave` or `.objectsDidChange` on a private-queue context; an observation token kept only in a local variable.
 - **Clear:** Targets with deployment target < iOS 27 using `NSNotification.Name.NSPersistentStoreRemoteChange` / `NSManagedObjectContextDidSaveObjectIDs` (still verify `object:` is scoped to the specific coordinator/context and `NSManagedObject`s are never read off-queue!).

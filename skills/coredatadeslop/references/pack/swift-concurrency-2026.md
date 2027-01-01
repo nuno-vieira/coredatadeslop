@@ -48,6 +48,7 @@ final class CoreDataStore: Sendable {
         try block(container.viewContext)
     }
 
+    // `block` runs before the save: call `obtainPermanentIDs(for:)` in it before returning an inserted object's `objectID`
     func performWrite<T: Sendable>(
         _ block: @escaping @Sendable (NSManagedObjectContext) throws -> T
     ) async throws -> T {

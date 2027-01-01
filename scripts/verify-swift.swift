@@ -1,10 +1,18 @@
 import Foundation
 import CoreData
 import SwiftData
+import SQLite3
 
 // MARK: - Helpers
 
-nonisolated func makeModel(attrs: [String], indexed: String? = nil) -> NSManagedObjectModel {
+nonisolated func makeModel(
+    attrs: [String],
+    indexed: String? = nil,
+    required: Set<String> = [],
+    renamed: [String: String] = [:],
+    unique: String? = nil,
+    hashModifier: String? = nil
+) -> NSManagedObjectModel {
     let model = NSManagedObjectModel()
     let entity = NSEntityDescription()
     entity.name = "Article"
@@ -13,15 +21,65 @@ nonisolated func makeModel(attrs: [String], indexed: String? = nil) -> NSManaged
         let attr = NSAttributeDescription()
         attr.name = name
         attr.attributeType = .stringAttributeType
-        attr.isOptional = true
+        attr.isOptional = !required.contains(name)
+        attr.renamingIdentifier = renamed[name]
         return attr
     }
     if let indexed, let prop = entity.propertiesByName[indexed] {
         let elem = NSFetchIndexElementDescription(property: prop, collationType: .binary)
         entity.indexes = [NSFetchIndexDescription(name: "by_\(indexed)", elements: [elem])]
     }
+    if let unique { entity.uniquenessConstraints = [[unique]] }
+    entity.versionHashModifier = hashModifier
     model.entities = [entity]
     return model
+}
+
+func openStore(_ model: NSManagedObjectModel, at url: URL) async throws -> NSPersistentContainer {
+    let container = NSPersistentContainer(name: "Verify", managedObjectModel: model)
+    let description = NSPersistentStoreDescription(url: url)
+    description.shouldAddStoreAsynchronously = false
+    container.persistentStoreDescriptions = [description]
+    try await container.loadSingleStore()
+    return container
+}
+
+func closeStores(of container: NSPersistentContainer) throws {
+    for store in container.persistentStoreCoordinator.persistentStores {
+        try container.persistentStoreCoordinator.remove(store)
+    }
+}
+
+/// Seeds one Article under `source`, reopens the store with `destination`, and returns `key`'s migrated value.
+func migratedValue(
+    from source: NSManagedObjectModel,
+    seed: [String: String],
+    to destination: NSManagedObjectModel,
+    key: String,
+    in directory: URL
+) async throws -> String? {
+    let url = directory.appendingPathComponent("\(UUID().uuidString).sqlite")
+    let old = try await openStore(source, at: url)
+    let row = NSEntityDescription.insertNewObject(forEntityName: "Article", into: old.viewContext)
+    row.setValuesForKeys(seed)
+    try old.viewContext.save()
+    try closeStores(of: old)
+
+    let new = try await openStore(destination, at: url)
+    let value = try new.viewContext.fetch(NSFetchRequest<NSManagedObject>(entityName: "Article")).first?
+        .value(forKey: key) as? String
+    try closeStores(of: new)
+    return value
+}
+
+func sqliteHasIndex(named name: String, at url: URL) -> Bool {
+    var db: OpaquePointer?
+    var statement: OpaquePointer?
+    defer { sqlite3_finalize(statement); sqlite3_close(db) }
+    guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK,
+          sqlite3_prepare_v2(db, "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = '\(name)'", -1, &statement, nil) == SQLITE_OK
+    else { return false }
+    return sqlite3_step(statement) == SQLITE_ROW
 }
 
 func assert(_ condition: @autoclosure () -> Bool, _ message: String) {
@@ -118,9 +176,9 @@ struct VerifySkillPatterns {
     static func main() async throws {
         // 1. Staged migration: distinct checksums per stage ([v1->v2], [v3]) + actual v1->v3 migration
         if #available(macOS 14.0, *) {
-            let v1 = makeModel(attrs: ["title"])
-            let v2 = makeModel(attrs: ["title", "slug"])
-            let v3 = makeModel(attrs: ["title", "slug", "summary"])
+            let v1 = makeModel(attrs: ["title", "slug"])
+            let v2 = makeModel(attrs: ["title", "slug"], required: ["slug"])
+            let v3 = makeModel(attrs: ["title", "slug", "summary"], required: ["slug"])
 
             let migDir = FileManager.default.temporaryDirectory.appendingPathComponent("cdd_mig_\(UUID().uuidString)")
             try FileManager.default.createDirectory(at: migDir, withIntermediateDirectories: true)
@@ -144,6 +202,18 @@ struct VerifySkillPatterns {
             let v1Ref = NSManagedObjectModelReference(model: v1, versionChecksum: v1.versionChecksum)
             let v2Ref = NSManagedObjectModelReference(model: v2, versionChecksum: v2.versionChecksum)
             let stage1 = NSCustomMigrationStage(migratingFrom: v1Ref, to: v2Ref)
+            stage1.willMigrateHandler = { migrationManager, _ in
+                guard let container = migrationManager.container else { return }
+                let context = container.newBackgroundContext()
+                try context.performAndWait {
+                    let request = NSFetchRequest<NSManagedObject>(entityName: "Article")
+                    request.predicate = NSPredicate(format: "slug == nil")
+                    for article in try context.fetch(request) {
+                        article.setValue((article.value(forKey: "title") as? String ?? "untitled").lowercased(), forKey: "slug")
+                    }
+                    try context.save()
+                }
+            }
             let stage2 = NSLightweightMigrationStage([v3.versionChecksum])
             let manager = NSStagedMigrationManager([stage1, stage2])
             assert(manager.stages.count == 2, "Expected 2 migration stages")
@@ -160,6 +230,7 @@ struct VerifySkillPatterns {
             let migrated = try c3.viewContext.fetch(NSFetchRequest<NSManagedObject>(entityName: "Article"))
             assert(migrated.count == 1 && (migrated.first?.value(forKey: "title") as? String) == "Hello",
                    "Staged v1->v3 migration lost data")
+            assert((migrated.first?.value(forKey: "slug") as? String) == "hello", "willMigrateHandler did not backfill slug")
         }
 
         // 2. performBackgroundTask inherits overridden newBackgroundContext()
@@ -198,7 +269,51 @@ struct VerifySkillPatterns {
         let matches = try ctx.fetch(req)
         assert(matches.count == 1, "BEGINSWITH[n] should match 1 row")
 
-        // 4. SwiftData @ModelActor off-main execution via @concurrent / Task.detached
+        // 4. Renaming IDs: every later version keeps the first one, whichever version the user upgrades from
+        let color = makeModel(attrs: ["color"])
+        let paintColor = makeModel(attrs: ["paintColor"], renamed: ["paintColor": "color"])
+        let primaryColor = makeModel(attrs: ["primaryColor"], renamed: ["primaryColor": "color"])
+        let fromV1 = try await migratedValue(from: color, seed: ["color": "red"], to: primaryColor, key: "primaryColor", in: tempDir)
+        let fromV2 = try await migratedValue(from: paintColor, seed: ["paintColor": "red"], to: primaryColor, key: "primaryColor", in: tempDir)
+        assert(fromV1 == "red" && fromV2 == "red", "Chained rename lost data")
+
+        // 5. A new fetch index reaches an existing store only with a new versionHashModifier
+        let indexURL = tempDir.appendingPathComponent("index.sqlite")
+        try closeStores(of: try await openStore(makeModel(attrs: ["title"]), at: indexURL))
+        try closeStores(of: try await openStore(makeModel(attrs: ["title"], indexed: "title"), at: indexURL))
+        assert(!sqliteHasIndex(named: "Z_Article_by_title", at: indexURL), "Index now migrates without versionHashModifier; update rule #30")
+        try closeStores(of: try await openStore(makeModel(attrs: ["title"], indexed: "title", hashModifier: "by_title"), at: indexURL))
+        assert(sqliteHasIndex(named: "Z_Article_by_title", at: indexURL), "versionHashModifier did not add the index")
+
+        // 6. Object-trump upserts reset omitted attributes through save(), but not through NSBatchInsertRequest
+        let upsertModel = makeModel(attrs: ["id", "title", "note"], unique: "id")
+        for usesBatch in [false, true] {
+            let container = try await openStore(upsertModel, at: tempDir.appendingPathComponent("upsert\(usesBatch).sqlite"))
+            let stored = NSEntityDescription.insertNewObject(forEntityName: "Article", into: container.viewContext)
+            stored.setValuesForKeys(["id": "1", "title": "old", "note": "mine"])
+            try container.viewContext.save()
+            let context = container.newBackgroundContext()
+            context.mergePolicy = NSMergePolicy.mergeByPropertyObjectTrump
+            let note = try await context.perform {
+                if usesBatch {
+                    try context.execute(NSBatchInsertRequest(entityName: "Article", objects: [["id": "1", "title": "new"]]))
+                } else {
+                    let incoming = NSEntityDescription.insertNewObject(forEntityName: "Article", into: context)
+                    incoming.setValuesForKeys(["id": "1", "title": "new"])
+                    try context.save()
+                }
+                context.reset()
+                return try context.fetch(NSFetchRequest<NSManagedObject>(entityName: "Article")).first?.value(forKey: "note") as? String
+            }
+            assert(note == (usesBatch ? "mine" : nil), "Upsert behavior for omitted attributes changed (batch: \(usesBatch)); update rule #4")
+        }
+
+        // 7. canonical: search terms must fold without a locale
+        let foldingOptions: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
+        assert("IST".folding(options: foldingOptions, locale: nil) == "ist", "Locale-free folding no longer matches canonical:")
+        assert("IST".folding(options: foldingOptions, locale: Locale(identifier: "tr_TR")) != "ist", "Turkish folding now matches canonical:; update rule #30")
+
+        // 8. SwiftData @ModelActor off-main execution via @concurrent / Task.detached
         let sdContainer = try ModelContainer(
             for: VerificationItem.self,
             configurations: ModelConfiguration(isStoredInMemoryOnly: true)

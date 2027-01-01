@@ -33,14 +33,15 @@ description.setOption(true as NSNumber, forKey: NSPersistentStoreRemoteChangeNot
 ```
 
 - **Never leave `try container.initializeCloudKitSchema()` enabled in Release builds** — it is a Development-only helper to push schema to the CloudKit Development container before promoting in CloudKit Dashboard. Gate it behind `#if DEBUG` and a dedicated launch flag.
-- **Store ordering for `public` / `shared` databases:** Set `options.databaseScope = .public` or `.shared` explicitly; check write permissions before mutating shared records using `container.canUpdateRecord(forManagedObjectWith:)`, `container.canDeleteRecord(forManagedObjectWith:)`, and `container.canModifyObjects(in:)`.
+- **Store ordering for `public` / `shared` databases:** Set `options.databaseScope = .public` or `.shared` explicitly; check write permissions before mutating shared records using `container.canUpdateRecord(forManagedObjectWith:)`, `container.canDeleteRecord(forManagedObjectWith:)`, and `container.canModifyManagedObjects(in:)`.
 
 ## Monitoring CloudKit Sync Events (#21)
 
 ### iOS 27+ (Typed `AsyncMessage`)
 
 ```swift
-let token = NotificationCenter.default.addObserver(
+// Store the token in a property: observation ends as soon as it is deallocated
+eventToken = NotificationCenter.default.addObserver(
     of: container,
     for: .eventChanged
 ) { message in

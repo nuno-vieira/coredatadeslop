@@ -54,7 +54,7 @@ do {
 }
 ```
 
-- On a failed single-object edit in `viewContext`, either `context.rollback()` (if no other unsaved user edits exist) or `context.refresh(failedObject, mergeChanges: false)` (or `context.delete(insertedObject)`) to evict only the bad mutation.
+- On a failed single-object edit in `viewContext`, either `context.rollback()` (if no other unsaved user edits exist) or `context.refresh(failedObject, mergeChanges: false)` if none of its relationships changed (or `context.delete(insertedObject)`) to evict only the bad mutation.
 - **Find:** `try? context.save()` or empty `catch {}` blocks on persistent writes; `catch` blocks that log and continue without rolling back or resolving the invalid object in a long-lived context.
 - **Clear:** Best-effort cache writes on an ephemeral `performBackgroundTask` context that is immediately discarded on error (still log the error for diagnostics).
 

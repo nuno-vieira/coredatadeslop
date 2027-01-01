@@ -74,7 +74,7 @@ extension NSPersistentContainer {
 
 | Merge policy (Swift 6 safe) | Behavior on conflict | Best for |
 | --- | --- | --- |
-| `NSMergePolicy.mergeByPropertyObjectTrump` | In-memory property changes win over store | Server-sync imports, user-edit upserts, unique-constraint upserts |
+| `NSMergePolicy.mergeByPropertyObjectTrump` | In-memory property changes win over store | Server-sync imports, user-edit upserts, unique-constraint upserts with complete payloads |
 | `NSMergePolicy.mergeByPropertyStoreTrump` | Existing store values win over in-memory | Keeping existing store data when importing supplemental/lower-priority facts |
 | `NSMergePolicy.overwrite` | Whole in-memory object replaces whole store row | Full-row authoritative replacement (risks clobbering concurrent edits to other columns) |
 | `NSMergePolicy.rollback` | Discard in-memory changes, keep store | Speculative/cache-only contexts |
@@ -94,7 +94,7 @@ extension NSPersistentContainer {
 
 ## Query generation pinning and WAL growth (#15)
 
-On a WAL SQLite store, pinning `viewContext` to a query generation gives UI reads a consistent snapshot so background deletes don't crash fault resolution with `NSObjectInaccessibleException`:
+On a WAL SQLite store, pinning `viewContext` to a query generation gives UI reads a consistent snapshot so an object whose row a background save deleted doesn't turn blank mid-read:
 
 ```swift
 try viewContext.setQueryGenerationFrom(.current)
