@@ -13,12 +13,17 @@ const ROOT = path.resolve(new URL("..", import.meta.url).pathname);
 const SKILL_DIR = path.join(ROOT, "skills", "coredatadeslop");
 const SKILL_MD = path.join(SKILL_DIR, "SKILL.md");
 const REFS_DIR = path.join(SKILL_DIR, "references");
-const EXAMPLES_JSON = path.join(ROOT, "site", "examples.json");
+const SITE_DIR = path.join(ROOT, "site");
+const EXAMPLES_JSON = path.join(SITE_DIR, "examples.json");
 const DIST_DIR = path.join(ROOT, "dist");
 
 const REPO_URL = "https://github.com/nuno-vieira/coredatadeslop";
 const SITE_NAME = "Core Data Deslop";
 const BRAND_DOMAIN = "coredatadeslop.com";
+const SITE_URL = `https://${BRAND_DOMAIN}`;
+const OG_IMAGE_URL = `${SITE_URL}/og-image.png`;
+const OG_IMAGE_ALT =
+  "Core Data Deslop — The 30 commandments of Core Data & SwiftData modeling, Swift 6 concurrency, safe migrations, and fast queries";
 const TAGLINE =
   "The 30 commandments of Core Data & SwiftData modeling, Swift 6 concurrency, safe migrations, and fast queries — updated through iOS 27.";
 
@@ -387,7 +392,7 @@ const CSS = `
   --tok-num: #1c00cf;
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Helvetica Neue", system-ui, sans-serif;
   --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", system-ui, sans-serif;
-  --font-mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   --radius-lg: 18px;
   --radius-md: 12px;
   --radius-sm: 8px;
@@ -1043,13 +1048,14 @@ function renderDiffPanels(ex, ruleNum) {
   `;
 }
 
-function renderShell({ title, description, homeHref, rawMdHref, pickerOptions, bodyHtml }) {
+function renderShell({ title, description, canonicalPath = "/", homeHref, rawMdHref, pickerOptions, bodyHtml }) {
   const pickerHtml = pickerOptions?.length
     ? `<span class="tut-nav-sep" aria-hidden="true">/</span>
        <select id="section-picker" class="tut-picker" aria-label="Jump to section">
          ${pickerOptions.map((o) => `<option value="#${o.id}">${escapeHtml(o.label)}</option>`).join("")}
        </select>`
     : "";
+  const canonicalUrl = `${SITE_URL}${canonicalPath}`;
 
   return `<!doctype html>
 <html lang="en">
@@ -1058,6 +1064,26 @@ function renderShell({ title, description, homeHref, rawMdHref, pickerOptions, b
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>${escapeHtml(title)}</title>
   <meta name="description" content="${escapeHtml(description)}" />
+  <meta name="theme-color" content="#0d1526" />
+  <link rel="canonical" href="${canonicalUrl}" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="icon" type="image/png" sizes="32x32" href="/favicon.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="${SITE_NAME}" />
+  <meta property="og:title" content="${escapeHtml(title)}" />
+  <meta property="og:description" content="${escapeHtml(description)}" />
+  <meta property="og:url" content="${canonicalUrl}" />
+  <meta property="og:image" content="${OG_IMAGE_URL}" />
+  <meta property="og:image:type" content="image/png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="${escapeHtml(OG_IMAGE_ALT)}" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="${escapeHtml(title)}" />
+  <meta name="twitter:description" content="${escapeHtml(description)}" />
+  <meta name="twitter:image" content="${OG_IMAGE_URL}" />
+  <meta name="twitter:image:alt" content="${escapeHtml(OG_IMAGE_ALT)}" />
   ${THEME_INIT_SCRIPT}
   <style>${CSS}</style>
 </head>
@@ -1097,6 +1123,9 @@ function build() {
   fs.mkdirSync(path.join(DIST_DIR, "guides"), { recursive: true });
   fs.mkdirSync(path.join(DIST_DIR, "packs"), { recursive: true });
   fs.writeFileSync(path.join(DIST_DIR, ".nojekyll"), "");
+  for (const asset of ["favicon.svg", "favicon.png", "apple-touch-icon.png", "og-image.png"]) {
+    fs.copyFileSync(path.join(SITE_DIR, asset), path.join(DIST_DIR, asset));
+  }
 
   const skillText = fs.readFileSync(SKILL_MD, "utf8");
   const examples = JSON.parse(fs.readFileSync(EXAMPLES_JSON, "utf8"));
@@ -1360,7 +1389,7 @@ function build() {
       return full;
     });
 
-  const renderDocPage = (title, summary, raw, outHtmlPath, outMdPath, rawMdName, inPack) => {
+  const renderDocPage = (title, summary, raw, outHtmlPath, outMdPath, rawMdName, canonicalPath, inPack) => {
     fs.writeFileSync(outMdPath, raw);
     const { html, toc } = renderMarkdownDoc(raw, rewriteRefLinks(inPack));
     const tocHtml = toc.length
@@ -1386,6 +1415,7 @@ function build() {
       renderShell({
         title: `${title} — ${SITE_NAME}`,
         description: summary,
+        canonicalPath,
         homeHref: "../",
         rawMdHref: rawMdName,
         pickerOptions: [],
@@ -1403,6 +1433,7 @@ function build() {
       path.join(DIST_DIR, "guides", `${g.slug}.html`),
       path.join(DIST_DIR, "guides", `${g.slug}.md`),
       `${g.slug}.md`,
+      `/guides/${g.slug}.html`,
       false
     );
   }
@@ -1416,6 +1447,7 @@ function build() {
       path.join(DIST_DIR, "packs", `${p.slug}.html`),
       path.join(DIST_DIR, "packs", `${p.slug}.md`),
       `${p.slug}.md`,
+      `/packs/${p.slug}.html`,
       true
     );
   }
