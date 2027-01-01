@@ -35,6 +35,7 @@ nonisolated func makeModel(
     return model
 }
 
+@MainActor
 func openStore(_ model: NSManagedObjectModel, at url: URL) async throws -> NSPersistentContainer {
     let container = NSPersistentContainer(name: "Verify", managedObjectModel: model)
     let description = NSPersistentStoreDescription(url: url)
@@ -51,6 +52,7 @@ func closeStores(of container: NSPersistentContainer) throws {
 }
 
 /// Seeds one Article under `source`, reopens the store with `destination`, and returns `key`'s migrated value.
+@MainActor
 func migratedValue(
     from source: NSManagedObjectModel,
     seed: [String: String],
