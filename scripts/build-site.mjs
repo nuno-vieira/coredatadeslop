@@ -198,7 +198,7 @@ function renderCodeLines(code, lang = "swift") {
       (line, idx) =>
         `<span class="code-line"><span class="line-no" aria-hidden="true">${idx + 1}</span><span class="line-src">${line || " "}</span></span>`
     )
-    .join("\n");
+    .join("");
 }
 
 function slugify(text) {
@@ -787,8 +787,11 @@ code {
 
 .xcode-pre {
   margin: 0; padding: 12px 14px; overflow-x: auto;
-  font-family: var(--font-mono); font-size: 12.75px; line-height: 1.6;
-  background: var(--bg-card);
+  font-family: var(--font-mono); font-size: 12.75px; line-height: 1.58;
+  background: var(--bg-card); white-space: normal;
+}
+.xcode-pre code {
+  display: block; background: none; padding: 0; border-radius: 0; font-size: inherit;
 }
 .code-line { display: flex; gap: 14px; }
 .line-no {
