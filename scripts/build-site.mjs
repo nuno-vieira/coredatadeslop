@@ -33,7 +33,7 @@ const CORE_GUIDES = [
 
 const EXTENSION_PACKS = [
   { slug: "swift-concurrency-2026", file: "pack/swift-concurrency-2026.md", title: "Swift Concurrency & 2025–2026 APIs", badge: "iOS 17–27", summary: "iOS 26 Sendable headers, defaultIsolation(MainActor), custom SerialExecutor actors, iOS 27 typed NotificationCenter Messages, _SwiftData_CoreData" },
-  { slug: "swiftdata", file: "pack/swiftdata.md", title: "SwiftData (iOS 17–27)", badge: "iOS 17–27", summary: "@Model inheritance, #Unique/#Index, @ModelActor traps, @Attribute(.codable), @Query(sectionBy:), ResultsObserver & HistoryObserver" },
+  { slug: "swiftdata", file: "pack/swiftdata.md", title: "SwiftData (iOS 17–27)", badge: "iOS 17–27", summary: "#Predicate crash traps, @Model landmines & inheritance, @ModelActor, CloudKit rules, @Attribute(.codable), ResultsObserver & HistoryObserver" },
   { slug: "cloudkit", file: "pack/cloudkit.md", title: "CloudKit Sync", badge: "CloudKit", summary: "NSPersistentCloudKitContainer schema rules, immutable Production schema, EventChangedMessage [iOS 27+], history purging traps" },
   { slug: "swiftui-and-uikit", file: "pack/swiftui-and-uikit.md", title: "SwiftUI & UIKit", badge: "UI", summary: "@FetchRequest, @SectionedFetchRequest, NSFetchedResultsController + Diffable Data Sources keyed by NSManagedObjectID" },
   { slug: "testing-and-diagnostics", file: "pack/testing-and-diagnostics.md", title: "Testing & Diagnostics", badge: "Testing", summary: "Shared NSManagedObjectModel, SQLite /dev/null vs NSInMemoryStoreType, multi-version migration fixtures, ConcurrencyDebug & SQLDebug" },

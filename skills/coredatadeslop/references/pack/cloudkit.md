@@ -63,11 +63,12 @@ Observe `NSPersistentCloudKitContainer.eventChangedNotification` scoped to `obje
 `NSPersistentCloudKitContainer` relies on Persistent History Tracking internally to track local writes awaiting export.
 - **Never aggressively purge Persistent History** on a CloudKit-backed store using an arbitrary date cutoff or a single local token — deleting history transactions before CloudKit exports them silently drops local edits from syncing to iCloud!
 
-## Cross-Version Compatibility
+## Cross-Version Compatibility & Cross-Device Identity
 
 Because old and new app versions sync against the same CloudKit container simultaneously:
 1. Only add optional or defaulted attributes/relationships (never repurpose an existing attribute's semantics).
 2. Consider a `schemaVersion` integer attribute when newer records rely on semantics older clients should skip or preserve untouched.
+3. Never use local per-device identifiers (`NSManagedObjectID` or SwiftData's `PersistentIdentifier`) to reference synced records across devices — including CloudKit links, Core Spotlight indices, or iOS 27 `SyncableEntity` App Intents. Store an immutable domain `UUID` attribute instead.
 
 ## Diagnostics
 
