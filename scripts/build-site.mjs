@@ -1153,7 +1153,7 @@ function build() {
 
   const installTabs = [
     { id: "skills", label: "npx skills", cmd: "npx skills add nuno-vieira/coredatadeslop" },
-    { id: "claude", label: "Claude Code", cmd: "/plugin marketplace add nuno-vieira/coredatadeslop && /plugin install coredatadeslop@coredatadeslop" },
+    { id: "claude", label: "Claude Code", cmd: "claude plugin marketplace add nuno-vieira/coredatadeslop && claude plugin install coredatadeslop@coredatadeslop" },
     { id: "degit", label: "degit", cmd: "npx degit nuno-vieira/coredatadeslop/skills/coredatadeslop .agents/skills/coredatadeslop" },
     { id: "prompt", label: "Prompt URL", cmd: "Audit our Core Data & SwiftData layer with https://coredatadeslop.com/index.md" },
   ];

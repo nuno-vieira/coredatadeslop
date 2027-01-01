@@ -15,7 +15,10 @@ run_check() {
   swiftc -parse-as-library -swift-version 6 "$@" "$ROOT/scripts/verify-swift.swift" -o "$TMP_BIN"
 
   local sql_out
-  sql_out="$("$TMP_BIN" -com.apple.CoreData.SQLDebug 3 2>&1)"
+  sql_out="$("$TMP_BIN" -com.apple.CoreData.SQLDebug 3 2>&1)" || {
+    echo "$sql_out" | tail -n 40 >&2
+    exit 1
+  }
   echo "$sql_out" | tail -n 3
 
   if ! echo "$sql_out" | grep -q 'ZSEARCHNAME >= ? AND  t0.ZSEARCHNAME < ?'; then

@@ -172,7 +172,7 @@ Remove these keys from store options and migrate syncing to `NSPersistentCloudKi
 - Query generations (`setQueryGenerationFrom`)
 - SQLite unique-constraint upserts, derived attributes, and SQLite predicate translation
 
-Use SQLite at `/dev/null` for fast isolated unit tests, and a unique temp file URL in `FileManager.default.temporaryDirectory` when testing migrations, reopen persistence, or multi-coordinator history tracking. Always share one `NSManagedObjectModel.shared` instance across test runs ([pack/testing-and-diagnostics.md](pack/testing-and-diagnostics.md)).
+Use SQLite at `/dev/null` for fast isolated unit tests, and a unique temp file URL in `FileManager.default.temporaryDirectory` when testing query generations, migrations, reopen persistence, or multi-coordinator history tracking. Always share one `NSManagedObjectModel.sharedAppModel` instance across test runs ([pack/testing-and-diagnostics.md](pack/testing-and-diagnostics.md)).
 
 - **Find:** `NSInMemoryStoreType` or `NSPersistentStore.StoreType.inMemory` in test suites that test constraints, batch ops, history tracking, or complex predicates; `NSPersistentContainer(name:)` in tests creating a fresh `NSManagedObjectModel` per test method.
 - **Clear:** `NSInMemoryStoreType` used strictly for pure SwiftUI previews or tiny isolated object-graph tests that explicitly document non-SQLite scope.

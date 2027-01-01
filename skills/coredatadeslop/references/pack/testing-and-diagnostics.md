@@ -75,4 +75,4 @@ Enable in Xcode Scheme → Run / Test → Arguments Passed On Launch:
 
 - **Swift Testing & XCTest note:** Avoid `Thread.sleep` or polling loops when waiting on `NSPersistentStoreRemoteChange` / `NSManagedObjectContextDidSave` — await structured async streams / `NotificationCenter` messages `[iOS 27+]` or `XCTestExpectation`s fulfilled inside the callback.
 - **Find:** Test targets missing `-com.apple.CoreData.ConcurrencyDebug 1`; test containers creating new `NSManagedObjectModel` instances per test; `NSInMemoryStoreType` used in batch/constraint/history tests; model version bumps with zero migration upgrade tests.
-- **Clear:** Temp-directory SQLite stores torn down in `tearDown` and shared `NSManagedObjectModel.shared` fixtures.
+- **Clear:** Temp-directory SQLite stores torn down in `tearDown` and shared `NSManagedObjectModel.sharedAppModel` fixtures.
