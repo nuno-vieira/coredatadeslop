@@ -212,7 +212,7 @@ function slugify(text) {
     .toLowerCase()
     .replace(/`([^`]+)`/g, "$1")
     .replace(/[^\w\s-]/g, "")
-    .replace(/\s+/g, "-");
+    .replace(/ /g, "-");
 }
 
 function parseSkillRules(skillText) {
