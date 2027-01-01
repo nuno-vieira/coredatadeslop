@@ -673,7 +673,7 @@ const CSS = `
 }
 
 *, *::before, *::after { box-sizing: border-box; }
-html { scroll-behavior: smooth; scroll-padding-top: 4.75rem; }
+html { scroll-behavior: smooth; scroll-padding-top: 4.75rem; overflow-x: clip; }
 body {
   margin: 0;
   background: var(--bg);
@@ -682,7 +682,9 @@ body {
   font-size: 16px;
   line-height: 1.58;
   -webkit-font-smoothing: antialiased;
+  -webkit-text-size-adjust: 100%;
   text-rendering: optimizeLegibility;
+  overflow-x: clip;
 }
 
 a { color: var(--blue); text-decoration: none; }
@@ -693,30 +695,32 @@ code {
   background: var(--bg-secondary);
   padding: 0.12em 0.38em;
   border-radius: 5px;
+  overflow-wrap: break-word;
 }
 
 /* Sticky Apple Tutorial Navbar */
 .tut-nav {
   position: sticky; top: 0; z-index: 40;
-  height: 52px;
+  min-height: 52px;
   border-bottom: 1px solid var(--border-subtle);
-  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  background: color-mix(in srgb, var(--bg) 85%, transparent);
   backdrop-filter: saturate(180%) blur(20px);
   -webkit-backdrop-filter: saturate(180%) blur(20px);
 }
 .tut-nav-inner {
-  max-width: 1220px; height: 100%; margin: 0 auto; padding: 0 24px;
-  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  max-width: 1220px; height: 52px; margin: 0 auto; padding: 0 24px;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
 }
-.tut-nav-left { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.tut-nav-left { display: flex; align-items: center; gap: 14px; min-width: 0; flex: 1; }
 .tut-brand {
   display: inline-flex; align-items: center; gap: 9px;
   font-family: var(--font-display); font-size: 17px; font-weight: 600;
   letter-spacing: -0.015em; color: var(--fg); white-space: nowrap;
+  flex-shrink: 0;
 }
 .tut-brand:hover { text-decoration: none; opacity: 0.85; }
 .tut-brand-icon {
-  width: 24px; height: 24px; border-radius: 6px;
+  width: 24px; height: 24px; border-radius: 6px; flex: none;
   background: linear-gradient(180deg, #2997ff 0%, #0066cc 100%);
   color: #fff; display: inline-flex; align-items: center; justify-content: center;
   box-shadow: 0 1px 3px rgba(0, 102, 204, 0.35);
@@ -738,18 +742,37 @@ code {
   background-repeat: no-repeat;
 }
 .tut-picker:focus { outline: 2px solid var(--blue-ring); }
-@media (max-width: 720px) { .tut-nav-sep, .tut-picker { display: none; } }
+.tut-mobile-subbar {
+  display: none;
+  padding: 8px 16px;
+  border-top: 1px solid var(--border-subtle);
+}
+.tut-mobile-subbar .tut-picker {
+  display: block; width: 100%; max-width: none;
+  padding: 7px 30px 7px 12px; font-size: 13.5px;
+}
 
-.tut-nav-right { display: flex; align-items: center; gap: 16px; }
-.tut-nav-link { font-size: 13.5px; color: var(--fg-muted); font-weight: 500; }
+.tut-nav-right { display: flex; align-items: center; gap: 16px; flex-shrink: 0; }
+.tut-nav-link { font-size: 13.5px; color: var(--fg-muted); font-weight: 500; white-space: nowrap; }
 .tut-nav-link:hover { color: var(--fg); text-decoration: none; }
 .tut-theme-btn {
   display: inline-flex; align-items: center; justify-content: center;
-  width: 30px; height: 30px; border-radius: 999px;
+  width: 30px; height: 30px; border-radius: 999px; flex: none;
   border: 1px solid var(--border-subtle); background: var(--bg-secondary);
   color: var(--fg); cursor: pointer; font-size: 14px;
 }
 .tut-theme-btn:hover { border-color: var(--border); }
+
+@media (max-width: 720px) {
+  html { scroll-padding-top: 6.5rem; }
+  .tut-nav-inner { padding: 0 16px; gap: 8px; }
+  .tut-brand { font-size: 15px; gap: 7px; }
+  .tut-brand-icon { width: 22px; height: 22px; border-radius: 5.5px; }
+  .tut-nav-sep, .tut-nav-left .tut-picker { display: none; }
+  .tut-mobile-subbar { display: block; }
+  .tut-nav-right { gap: 10px; }
+  .tut-nav-link { font-size: 13px; }
+}
 
 /* Apple Develop in Swift Hero */
 .hero-wrap {
@@ -848,12 +871,17 @@ code {
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.10);
 }
 .cmd-bar {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  padding: 12px 16px; border-radius: var(--radius-md);
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 12px 14px; border-radius: var(--radius-md);
   background: var(--bg-card); border: 1px solid var(--border-subtle);
-  font-family: var(--font-mono); font-size: 13.5px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 13.5px; max-width: 100%;
 }
-.cmd-bar code { background: none; padding: 0; font-size: inherit; }
+.cmd-bar code {
+  background: none; padding: 0; font-size: inherit;
+  flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap;
+  overflow-wrap: normal; word-break: normal;
+  -webkit-overflow-scrolling: touch;
+}
 .apple-copy-btn {
   flex: none; padding: 5px 12px; border-radius: 999px;
   border: 1px solid var(--border); background: var(--bg-card);
@@ -907,15 +935,12 @@ code {
   gap: 32px;
   align-items: start;
 }
-@media (max-width: 960px) {
-  .tut-split { grid-template-columns: 1fr; }
-  .tut-preview-col { display: none; }
-}
-
-.tut-steps-col { display: flex; flex-direction: column; gap: 14px; }
+.tut-steps-col { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 
 .step-card {
   position: relative;
+  min-width: 0;
+  max-width: 100%;
   padding: 20px 22px;
   border-radius: var(--radius-md);
   background: var(--bg-card);
@@ -965,8 +990,22 @@ code {
 .step-body { margin: 0; font-size: 14.5px; line-height: 1.58; color: var(--fg-secondary); }
 
 /* Mobile inline diff (hidden on desktop where sticky right pane shows it) */
-.mobile-diff { display: none; margin-top: 14px; }
-@media (max-width: 960px) { .mobile-diff { display: block; } }
+.mobile-diff { display: none; margin-top: 14px; min-width: 0; max-width: 100%; }
+@media (max-width: 960px) {
+  .tut-split { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  .tut-preview-col { display: none; }
+  .mobile-diff { display: block; }
+  .step-card { cursor: default; padding: 16px; border-radius: 14px; }
+  .step-card.is-active {
+    border-color: var(--border-subtle);
+    box-shadow: var(--shadow-card);
+    background: var(--bg-card);
+  }
+  .step-card.is-active::before { background: transparent; }
+  .mobile-diff .xcode-window { box-shadow: none; border-radius: var(--radius-md); }
+  .mobile-diff .xcode-chrome { padding: 8px 12px; }
+  .mobile-diff .xcode-panes { padding: 10px; gap: 10px; }
+}
 
 /* Sticky Right-Hand Xcode Preview Window */
 .tut-preview-col {
@@ -1001,6 +1040,7 @@ code {
 .xcode-panes { padding: 14px; display: flex; flex-direction: column; gap: 12px; }
 
 .diff-panel {
+  min-width: 0; max-width: 100%;
   border-radius: var(--radius-md);
   overflow: hidden;
   border: 1px solid var(--border-subtle);
@@ -1009,7 +1049,7 @@ code {
 .diff-panel-avoid { border-color: var(--red-border); }
 .diff-panel-use { border-color: var(--green-border); }
 .diff-panel-head {
-  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px;
   padding: 8px 13px;
   font-size: 12.5px;
   border-bottom: 1px solid var(--border-subtle);
@@ -1022,15 +1062,17 @@ code {
 }
 .diff-panel-avoid .diff-tag { color: var(--red); }
 .diff-panel-use .diff-tag { color: var(--green); }
-.diff-caption { color: var(--fg-secondary); font-size: 12.5px; flex: 1; }
+.diff-caption { color: var(--fg-secondary); font-size: 12.5px; flex: 1 1 160px; min-width: 0; line-height: 1.4; }
 
 .xcode-pre {
-  margin: 0; padding: 12px 14px; overflow-x: auto;
+  margin: 0; padding: 12px 14px; overflow-x: auto; max-width: 100%;
   font-family: var(--font-mono); font-size: 12.75px; line-height: 1.58;
   background: var(--bg-card); white-space: normal;
+  -webkit-overflow-scrolling: touch;
 }
 .xcode-pre code {
   display: block; background: none; padding: 0; border-radius: 0; font-size: inherit;
+  overflow-wrap: normal; word-break: normal;
 }
 .code-line { display: flex; gap: 14px; }
 .line-no {
@@ -1089,9 +1131,36 @@ code {
   display: grid; grid-template-columns: minmax(0, 760px) 230px;
   justify-content: center; gap: 48px;
 }
+.doc-content { min-width: 0; max-width: 100%; }
+.mobile-toc {
+  display: none;
+  margin: 0 0 22px;
+  border-radius: var(--radius-md);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-subtle);
+  overflow: hidden;
+}
+.mobile-toc summary {
+  padding: 11px 14px;
+  font-size: 13.5px; font-weight: 600; color: var(--fg);
+  cursor: pointer; list-style: none;
+  display: flex; align-items: center; justify-content: space-between;
+}
+.mobile-toc summary::-webkit-details-marker { display: none; }
+.mobile-toc summary::after { content: "▾"; color: var(--fg-muted); font-size: 12px; }
+.mobile-toc[open] summary::after { content: "▴"; }
+.mobile-toc ul {
+  list-style: none; margin: 0; padding: 4px 14px 12px;
+  border-top: 1px solid var(--border-subtle);
+}
+.mobile-toc li { margin: 0; }
+.mobile-toc a {
+  display: block; padding: 6px 0; font-size: 13.5px; color: var(--fg-secondary);
+}
 @media (max-width: 980px) {
-  .doc-shell { grid-template-columns: minmax(0, 760px); }
+  .doc-shell { grid-template-columns: minmax(0, 1fr); padding: 24px 16px 56px; gap: 0; }
   .doc-toc { display: none; }
+  .mobile-toc { display: block; }
 }
 .doc-breadcrumb {
   display: flex; align-items: center; gap: 8px; font-size: 13.5px;
@@ -1151,6 +1220,48 @@ code {
   max-width: 1220px; margin: 0 auto; padding: 0 24px;
   display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px;
 }
+
+/* Mobile Layout Refinement (Apple Develop in Swift Responsive Rhythm) */
+@media (max-width: 720px) {
+  .page-container { padding: 0 16px; }
+  .hero-inner { padding: 36px 16px 32px; }
+  .hero-eyebrow { font-size: 12px; margin-bottom: 10px; }
+  .hero-title { font-size: clamp(2rem, 8.5vw, 2.5rem); margin-bottom: 12px; }
+  .hero-lead { font-size: 1rem; line-height: 1.5; margin-bottom: 20px; }
+  .hero-meta { gap: 8px; margin-bottom: 22px; }
+  .hero-chip { font-size: 12px; padding: 4px 10px; }
+  .hero-actions { gap: 10px; }
+  .pill-btn { padding: 9px 16px; font-size: 14px; }
+
+  .install-band { margin: 24px 0 8px; padding: 18px 16px; border-radius: 14px; }
+  .install-heading { font-size: 17.5px; }
+  .seg-control { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .seg-btn { text-align: center; padding: 7px 8px; font-size: 12.5px; }
+  .cmd-bar { padding: 10px 12px; font-size: 12.5px; }
+
+  .tut-section { padding: 40px 0 20px; }
+  .tut-section-header { margin-bottom: 20px; gap: 10px; }
+  .tut-section-title { font-size: 1.65rem; }
+  .tut-section-guide-link { font-size: 13px; padding: 6px 12px; }
+
+  .step-title { font-size: 16.5px; }
+  .step-body { font-size: 14px; }
+  .diff-panel-head { padding: 8px 11px; font-size: 12px; }
+  .diff-tag { order: 1; }
+  .diff-panel-head .apple-copy-btn { order: 2; padding: 3px 10px; font-size: 11.5px; }
+  .diff-caption { order: 3; flex: 1 0 100%; font-size: 12px; }
+  .xcode-pre { padding: 10px 12px; font-size: 12px; line-height: 1.52; }
+  .code-line { gap: 10px; }
+  .line-no { width: 1.15rem; font-size: 11px; }
+
+  .doc-content h1 { font-size: 1.85rem; }
+  .doc-content h2 { font-size: 1.32rem; margin: 32px 0 10px; padding-top: 20px; }
+  .doc-table { font-size: 13px; }
+  .doc-table th, .doc-table td { padding: 8px 10px; }
+
+  .site-footer { margin-top: 40px; padding: 24px 0 36px; }
+  .site-footer-inner { padding: 0 16px; flex-direction: column; gap: 6px; }
+}
 `;
 
 const LOGO_SVG = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -1197,18 +1308,23 @@ document.querySelectorAll('.seg-btn').forEach(function(tab) {
   });
 });
 
-// Section jump picker in navbar
-var picker = document.getElementById('section-picker');
-if (picker) {
-  picker.addEventListener('change', function() {
-    var el = document.querySelector(picker.value);
-    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+// Section jump pickers in navbar (desktop + mobile subbar)
+var pickers = Array.from(document.querySelectorAll('.tut-picker'));
+if (pickers.length) {
+  pickers.forEach(function(picker) {
+    picker.addEventListener('change', function() {
+      var val = picker.value;
+      pickers.forEach(function(p) { p.value = val; });
+      var el = document.querySelector(val);
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
   });
   var secEls = Array.from(document.querySelectorAll('section[data-nav-label]'));
   var secObserver = new IntersectionObserver(function(entries) {
     entries.forEach(function(e) {
       if (e.isIntersecting) {
-        picker.value = '#' + e.target.id;
+        var val = '#' + e.target.id;
+        pickers.forEach(function(p) { p.value = val; });
       }
     });
   }, { rootMargin: '-15% 0px -70% 0px' });
@@ -1300,11 +1416,21 @@ function renderShell({
   pickerOptions,
   bodyHtml,
 }) {
-  const pickerHtml = pickerOptions?.length
+  const pickerOptionsHtml = pickerOptions?.length
+    ? pickerOptions.map((o) => `<option value="#${o.id}">${escapeHtml(o.label)}</option>`).join("")
+    : "";
+  const pickerHtml = pickerOptionsHtml
     ? `<span class="tut-nav-sep" aria-hidden="true">/</span>
        <select id="section-picker" class="tut-picker" aria-label="Jump to section">
-         ${pickerOptions.map((o) => `<option value="#${o.id}">${escapeHtml(o.label)}</option>`).join("")}
+         ${pickerOptionsHtml}
        </select>`
+    : "";
+  const mobileSubbarHtml = pickerOptionsHtml
+    ? `<div class="tut-mobile-subbar">
+         <select class="tut-picker" aria-label="Jump to section">
+           ${pickerOptionsHtml}
+         </select>
+       </div>`
     : "";
   const canonicalUrl = `${SITE_URL}${canonicalPath}`;
   const alternateMdTag = markdownPath
@@ -1361,6 +1487,7 @@ function renderShell({
         <button id="theme-toggle" class="tut-theme-btn" type="button" aria-label="Toggle color theme" title="Toggle light/dark mode">◐</button>
       </div>
     </div>
+    ${mobileSubbarHtml}
   </header>
 
   ${bodyHtml}
@@ -1545,6 +1672,7 @@ function build() {
         .map((r, rIdx) => {
           const pad = String(r.num).padStart(2, "0");
           const ex = examples[String(r.num)];
+          const filename = RULE_FILENAMES[r.num] || `Rule${r.num}.swift`;
           return `
             <article class="step-card ${rIdx === 0 ? "is-active" : ""}" id="rule-${pad}" data-rule="${r.num}">
               <div class="step-top">
@@ -1557,7 +1685,17 @@ function build() {
               <h3 class="step-title">${inlineMd(r.title)}</h3>
               <p class="step-body">${inlineMd(r.body)}</p>
               <div class="mobile-diff">
-                <div class="xcode-panes" style="padding:0;">${renderDiffPanels(ex, r.num)}</div>
+                <div class="xcode-window">
+                  <div class="xcode-chrome">
+                    <span class="xcode-dots" aria-hidden="true">
+                      <span class="xcode-dot dot-r"></span>
+                      <span class="xcode-dot dot-y"></span>
+                      <span class="xcode-dot dot-g"></span>
+                    </span>
+                    <span class="xcode-file">${escapeHtml(filename)}</span>
+                  </div>
+                  <div class="xcode-panes">${renderDiffPanels(ex, r.num)}</div>
+                </div>
               </div>
             </article>`;
         })
@@ -1738,11 +1876,18 @@ function build() {
   const renderDocPage = (title, summary, raw, outHtmlPath, outMdPath, rawMdName, canonicalPath, markdownPath, inPack) => {
     fs.writeFileSync(outMdPath, raw);
     const { html, toc } = renderMarkdownDoc(raw, rewriteRefLinks(inPack));
+    const tocListItems = toc.map((t) => `<li><a href="#${t.id}">${escapeHtml(t.title)}</a></li>`).join("");
     const tocHtml = toc.length
       ? `<aside class="doc-toc" aria-label="On this page">
            <div class="doc-toc-title">On this page</div>
-           <ul>${toc.map((t) => `<li><a href="#${t.id}">${escapeHtml(t.title)}</a></li>`).join("")}</ul>
+           <ul>${tocListItems}</ul>
          </aside>`
+      : "";
+    const mobileTocHtml = toc.length
+      ? `<details class="mobile-toc">
+           <summary>On this page (${toc.length} sections)</summary>
+           <ul>${tocListItems}</ul>
+         </details>`
       : "";
     const bodyHtml = `
       <div class="doc-shell">
@@ -1752,6 +1897,7 @@ function build() {
             <span aria-hidden="true">·</span>
             <a href="${rawMdName}">Raw Markdown</a>
           </div>
+          ${mobileTocHtml}
           ${html}
         </article>
         ${tocHtml}
