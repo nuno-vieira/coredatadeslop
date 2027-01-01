@@ -1048,7 +1048,18 @@ function renderDiffPanels(ex, ruleNum) {
   `;
 }
 
-function renderShell({ title, description, canonicalPath = "/", homeHref, rawMdHref, pickerOptions, bodyHtml }) {
+function renderShell({
+  title,
+  description,
+  canonicalPath = "/",
+  markdownPath = null,
+  jsonLd = null,
+  noIndex = false,
+  homeHref,
+  rawMdHref,
+  pickerOptions,
+  bodyHtml,
+}) {
   const pickerHtml = pickerOptions?.length
     ? `<span class="tut-nav-sep" aria-hidden="true">/</span>
        <select id="section-picker" class="tut-picker" aria-label="Jump to section">
@@ -1056,6 +1067,13 @@ function renderShell({ title, description, canonicalPath = "/", homeHref, rawMdH
        </select>`
     : "";
   const canonicalUrl = `${SITE_URL}${canonicalPath}`;
+  const alternateMdTag = markdownPath
+    ? `\n  <link rel="alternate" type="text/markdown" href="${SITE_URL}${markdownPath}" />`
+    : "";
+  const robotsTag = noIndex ? `\n  <meta name="robots" content="noindex" />` : "";
+  const jsonLdTag = jsonLd
+    ? `\n  <script type="application/ld+json">${JSON.stringify(jsonLd).replace(/</g, "\\u003c")}</script>`
+    : "";
 
   return `<!doctype html>
 <html lang="en">
@@ -1063,9 +1081,9 @@ function renderShell({ title, description, canonicalPath = "/", homeHref, rawMdH
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>${escapeHtml(title)}</title>
-  <meta name="description" content="${escapeHtml(description)}" />
+  <meta name="description" content="${escapeHtml(description)}" />${robotsTag}
   <meta name="theme-color" content="#0d1526" />
-  <link rel="canonical" href="${canonicalUrl}" />
+  <link rel="canonical" href="${canonicalUrl}" />${alternateMdTag}
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
@@ -1083,7 +1101,7 @@ function renderShell({ title, description, canonicalPath = "/", homeHref, rawMdH
   <meta name="twitter:title" content="${escapeHtml(title)}" />
   <meta name="twitter:description" content="${escapeHtml(description)}" />
   <meta name="twitter:image" content="${OG_IMAGE_URL}" />
-  <meta name="twitter:image:alt" content="${escapeHtml(OG_IMAGE_ALT)}" />
+  <meta name="twitter:image:alt" content="${escapeHtml(OG_IMAGE_ALT)}" />${jsonLdTag}
   ${THEME_INIT_SCRIPT}
   <style>${CSS}</style>
 </head>
@@ -1139,17 +1157,69 @@ function build() {
     "",
     `> ${TAGLINE}`,
     "",
+    "Install as an Agent Skill: `npx skills add nuno-vieira/coredatadeslop`",
+    "",
     "## Skill Entry Point",
-    "- [SKILL.md](index.md)",
+    `- [SKILL.md](${SITE_URL}/index.md): All 30 Core Data & SwiftData rules, Audit Mode, and Design Mode`,
+    `- [Full Guide Bundle (llms-full.txt)](${SITE_URL}/llms-full.txt): Complete single-file concatenation of SKILL.md, all 6 core guides, and all 5 extension packs`,
     "",
     "## Core Reference Guides",
-    ...CORE_GUIDES.map((g) => `- [${g.title}](guides/${g.slug}.md): ${g.summary}`),
+    ...CORE_GUIDES.map((g) => `- [${g.title}](${SITE_URL}/guides/${g.slug}.md): ${g.summary}`),
     "",
     "## Extension Packs",
-    ...EXTENSION_PACKS.map((p) => `- [${p.title}](packs/${p.slug}.md): ${p.summary}`),
+    ...EXTENSION_PACKS.map((p) => `- [${p.title}](${SITE_URL}/packs/${p.slug}.md): ${p.summary}`),
     "",
   ];
   fs.writeFileSync(path.join(DIST_DIR, "llms.txt"), llmsLines.join("\n"));
+
+  const llmsFullParts = [
+    `# ${SITE_NAME} — Complete Reference Bundle`,
+    "",
+    `> ${TAGLINE}`,
+    `> Canonical URL: ${SITE_URL}/`,
+    `> Source: ${REPO_URL}`,
+    "",
+    "---",
+    "",
+    `<!-- Source: ${SITE_URL}/index.md -->`,
+    skillText.trim(),
+  ];
+  for (const g of CORE_GUIDES) {
+    const raw = fs.readFileSync(path.join(REFS_DIR, g.file), "utf8").trim();
+    llmsFullParts.push("", "---", "", `<!-- Source: ${SITE_URL}/guides/${g.slug}.md -->`, raw);
+  }
+  for (const p of EXTENSION_PACKS) {
+    const raw = fs.readFileSync(path.join(REFS_DIR, p.file), "utf8").trim();
+    llmsFullParts.push("", "---", "", `<!-- Source: ${SITE_URL}/packs/${p.slug}.md -->`, raw);
+  }
+  fs.writeFileSync(path.join(DIST_DIR, "llms-full.txt"), llmsFullParts.join("\n") + "\n");
+
+  const robotsTxt = [
+    "User-agent: *",
+    "Allow: /",
+    "Content-Signal: search=yes, ai-input=yes, ai-train=yes",
+    "",
+    `Sitemap: ${SITE_URL}/sitemap.xml`,
+    "",
+  ].join("\n");
+  fs.writeFileSync(path.join(DIST_DIR, "robots.txt"), robotsTxt);
+
+  const sitemapUrls = [
+    { loc: `${SITE_URL}/`, priority: "1.0" },
+    ...CORE_GUIDES.map((g) => ({ loc: `${SITE_URL}/guides/${g.slug}`, priority: "0.9" })),
+    ...EXTENSION_PACKS.map((p) => ({ loc: `${SITE_URL}/packs/${p.slug}`, priority: "0.85" })),
+    { loc: `${SITE_URL}/index.md`, priority: "0.8" },
+    { loc: `${SITE_URL}/llms.txt`, priority: "0.8" },
+    { loc: `${SITE_URL}/llms-full.txt`, priority: "0.8" },
+  ];
+  const sitemapXml = [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+    ...sitemapUrls.map((u) => `  <url><loc>${u.loc}</loc><priority>${u.priority}</priority></url>`),
+    "</urlset>",
+    "",
+  ].join("\n");
+  fs.writeFileSync(path.join(DIST_DIR, "sitemap.xml"), sitemapXml);
 
   const installTabs = [
     { id: "skills", label: "npx skills", cmd: "npx skills add nuno-vieira/coredatadeslop" },
@@ -1285,7 +1355,7 @@ function build() {
               </div>
               ${
                 guide
-                  ? `<a class="tut-section-guide-link" href="guides/${guide.slug}.html">Read ${escapeHtml(guide.title)} Guide →</a>`
+                  ? `<a class="tut-section-guide-link" href="guides/${guide.slug}">Read ${escapeHtml(guide.title)} Guide →</a>`
                   : ""
               }
             </div>
@@ -1312,7 +1382,7 @@ function build() {
         <div class="cards-grid">
           ${CORE_GUIDES.map(
             (g) => `
-            <a class="apple-card" href="guides/${g.slug}.html">
+            <a class="apple-card" href="guides/${g.slug}">
               <div>
                 <div class="apple-card-top">
                   <span class="apple-card-title">${escapeHtml(g.title)}</span>
@@ -1336,7 +1406,7 @@ function build() {
         <div class="cards-grid">
           ${EXTENSION_PACKS.map(
             (p) => `
-            <a class="apple-card" href="packs/${p.slug}.html">
+            <a class="apple-card" href="packs/${p.slug}">
               <div>
                 <div class="apple-card-top">
                   <span class="apple-card-title">${escapeHtml(p.title)}</span>
@@ -1359,9 +1429,45 @@ function build() {
     { id: "extension-packs", label: "Extension Packs" },
   ];
 
+  const landingJsonLd = {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "WebSite",
+        name: SITE_NAME,
+        url: `${SITE_URL}/`,
+        description: TAGLINE,
+        inLanguage: "en",
+      },
+      {
+        "@type": "SoftwareSourceCode",
+        name: SITE_NAME,
+        description: TAGLINE,
+        url: `${SITE_URL}/`,
+        codeRepository: REPO_URL,
+        license: "https://opensource.org/licenses/MIT",
+        programmingLanguage: "Swift",
+        keywords: [
+          "Core Data",
+          "SwiftData",
+          "Swift 6",
+          "iOS",
+          "macOS",
+          "NSStagedMigrationManager",
+          "NSPersistentContainer",
+          "CloudKit",
+          "Agent Skill",
+        ],
+      },
+    ],
+  };
+
   const landingHtml = renderShell({
     title: `${SITE_NAME} — Core Data & SwiftData rules for iOS 14–27`,
     description: TAGLINE,
+    canonicalPath: "/",
+    markdownPath: "/index.md",
+    jsonLd: landingJsonLd,
     homeHref: "./",
     rawMdHref: "index.md",
     pickerOptions,
@@ -1381,15 +1487,15 @@ function build() {
       const hash = anchor ? `#${anchor}` : "";
       const base = path.basename(filePart, ".md");
       if (filePart.startsWith("pack/") || EXTENSION_PACKS.some((p) => p.slug === base)) {
-        return `](${inPack ? `${base}.html` : `../packs/${base}.html`}${hash})`;
+        return `](${inPack ? `${base}` : `../packs/${base}`}${hash})`;
       }
       if (CORE_GUIDES.some((g) => g.slug === base)) {
-        return `](${inPack ? `../guides/${base}.html` : `${base}.html`}${hash})`;
+        return `](${inPack ? `../guides/${base}` : `${base}`}${hash})`;
       }
       return full;
     });
 
-  const renderDocPage = (title, summary, raw, outHtmlPath, outMdPath, rawMdName, canonicalPath, inPack) => {
+  const renderDocPage = (title, summary, raw, outHtmlPath, outMdPath, rawMdName, canonicalPath, markdownPath, inPack) => {
     fs.writeFileSync(outMdPath, raw);
     const { html, toc } = renderMarkdownDoc(raw, rewriteRefLinks(inPack));
     const tocHtml = toc.length
@@ -1410,12 +1516,29 @@ function build() {
         </article>
         ${tocHtml}
       </div>`;
+    const docJsonLd = {
+      "@context": "https://schema.org",
+      "@type": "TechArticle",
+      headline: `${title} — ${SITE_NAME}`,
+      description: summary,
+      url: `${SITE_URL}${canonicalPath}`,
+      image: OG_IMAGE_URL,
+      inLanguage: "en",
+      programmingLanguage: "Swift",
+      isPartOf: {
+        "@type": "WebSite",
+        name: SITE_NAME,
+        url: `${SITE_URL}/`,
+      },
+    };
     fs.writeFileSync(
       outHtmlPath,
       renderShell({
         title: `${title} — ${SITE_NAME}`,
         description: summary,
         canonicalPath,
+        markdownPath,
+        jsonLd: docJsonLd,
         homeHref: "../",
         rawMdHref: rawMdName,
         pickerOptions: [],
@@ -1433,7 +1556,8 @@ function build() {
       path.join(DIST_DIR, "guides", `${g.slug}.html`),
       path.join(DIST_DIR, "guides", `${g.slug}.md`),
       `${g.slug}.md`,
-      `/guides/${g.slug}.html`,
+      `/guides/${g.slug}`,
+      `/guides/${g.slug}.md`,
       false
     );
   }
@@ -1447,7 +1571,8 @@ function build() {
       path.join(DIST_DIR, "packs", `${p.slug}.html`),
       path.join(DIST_DIR, "packs", `${p.slug}.md`),
       `${p.slug}.md`,
-      `/packs/${p.slug}.html`,
+      `/packs/${p.slug}`,
+      `/packs/${p.slug}.md`,
       true
     );
   }
@@ -1457,6 +1582,8 @@ function build() {
     renderShell({
       title: `Not Found — ${SITE_NAME}`,
       description: TAGLINE,
+      canonicalPath: "/404",
+      noIndex: true,
       homeHref: "./",
       rawMdHref: "index.md",
       pickerOptions: [],
@@ -1465,7 +1592,7 @@ function build() {
   );
 
   console.log(
-    `OK: built Apple-styled site in dist/ (index.html, index.md, llms.txt, ${CORE_GUIDES.length} guides, ${EXTENSION_PACKS.length} packs)`
+    `OK: built Apple-styled site in dist/ (index.html, index.md, llms.txt, llms-full.txt, robots.txt, sitemap.xml, ${CORE_GUIDES.length} guides, ${EXTENSION_PACKS.length} packs)`
   );
 }
 
