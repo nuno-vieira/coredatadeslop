@@ -18,7 +18,7 @@ SwiftData wraps Core Data's SQLite persistence engine behind Swift macros and `O
 - **Uniqueness & indexes `[iOS 18+]`:** Use `#Unique<Article>([\.slug])` (or `@Attribute(.unique)` on iOS 17) and `#Index<Article>([\.channelId, \.createdAt])` instead of scanning in Swift.
   - Only **one** `#Unique` macro is allowed per `@Model` class — pass multiple constraints as separate key-path arrays in a single declaration: `#Unique<User>([\.email], [\.username])`.
   - `#Index` adds write overhead; index hot filter/sort/compound columns, not write-heavy append-only logs.
-- **Relationships & inverses:** Default `@Relationship` delete rule is `.nullify` (which can leave orphans or crash if the inverse is non-optional). Always specify `deleteRule:` and `inverse:` explicitly on **one side only** — placing `@Relationship(inverse:)` on both sides creates a circular macro reference, while omitting `inverse:` frequently causes SwiftData to infer the wrong relationship.
+- **Relationships & inverses:** Default `@Relationship` delete rule is `.nullify` (which makes `save()` throw if the inverse is non-optional). Always specify `deleteRule:` and `inverse:` explicitly on **one side only** — placing `@Relationship(inverse:)` on both sides creates a circular macro reference, while omitting `inverse:` frequently causes SwiftData to infer the wrong relationship.
 - **`@Model` macro property landmines:**
   - Never name a stored property `description` on a `@Model` class (explicitly disallowed).
   - Never attach `willSet` / `didSet` property observers to `@Model` stored properties — the macro synthesizes accessors and silently ignores observers.
@@ -27,17 +27,17 @@ SwiftData wraps Core Data's SQLite persistence engine behind Swift macros and `O
 - **`@Attribute` options:**
   - `@Attribute(.externalStorage)` applies only to `Data` properties and is a **hint** (not a guarantee) — SQLite still chooses inline vs. external storage by size threshold.
   - `@Attribute(.preserveValueOnDeletion)` retains specified key properties on delete tombstones so `HistoryDescriptor` sync/audit consumers can identify what was deleted.
-  - `@Attribute(.codable)` `[iOS 27+]` is for opaque third-party `Codable` types you do not query by field. Do **not** dump filterable/sortable columns into `.codable` blobs — they cannot participate in `#Predicate` or `#Index`.
+  - `@Attribute(.codable)` `[iOS 27+]` is for opaque third-party `Codable` types you do not query by field. Do **not** dump filterable/sortable columns into `.codable` blobs — a `#Predicate` on one matches nothing, with no error.
 
 ## `#Predicate` Traps & Runtime Crashes (#30)
 
-SwiftData `#Predicate` supports only a subset of Swift. Several expressions **compile cleanly and crash at runtime**:
+SwiftData `#Predicate` supports only a subset of Swift. Several expressions **compile cleanly and crash or throw at runtime**:
 
 ```swift
-// BAD: compiles cleanly, CRASHES at runtime!
+// BAD: compiles cleanly, fails at runtime!
 #Predicate<Movie> { $0.cast.isEmpty == false }
-#Predicate<Movie> { $0.name.contains(/Titanic/) }        // regex literals crash
-#Predicate<Movie> { $0.computedDisplayTitle == "Dune" }  // computed / @Transient / opaque @Attribute(.codable) blobs crash
+#Predicate<Movie> { $0.name.contains(/Titanic/) }        // regex literals throw
+#Predicate<Movie> { $0.computedDisplayTitle == "Dune" }  // computed / @Transient properties crash
 
 // GOOD: supported SQLite-translatable predicates
 #Predicate<Movie> { !$0.cast.isEmpty }
@@ -68,18 +68,13 @@ Use `@Model` inheritance only for genuine **IS-A** hierarchies that benefit from
     }
 }
 
-// Required: list BOTH parent and every subclass in Schema — SwiftData does not auto-discover subclasses
+// Required: list BOTH parent and every subclass in Schema — an unlisted subclass saves with no error and is never stored
 let schema = Schema([Trip.self, BusinessTrip.self])
 
-// Subclass filtering in #Predicate uses `is` or `if let ... as?`
+// Subclass filtering in #Predicate uses `is`. `as?` compiles but throws `unsupportedPredicate` on fetch
 let onlyBusiness = #Predicate<Trip> { $0 is BusinessTrip }
-let filtered = #Predicate<Trip> { trip in
-    if let business = trip as? BusinessTrip {
-        business.expenseCode == "ENG"
-    } else {
-        false
-    }
-}
+// To filter on a subclass's own properties, fetch the subclass
+let engineering = FetchDescriptor<BusinessTrip>(predicate: #Predicate { $0.expenseCode == "ENG" })
 ```
 
 - Mark `@Model` subclasses with `@available(iOS 26, *)` (required even on iOS 26 deployment targets when macro expansion enforces subclass availability).
@@ -151,7 +146,7 @@ let observer = try ResultsObserver(
 
 - Set up a `VersionedSchema` and `SchemaMigrationPlan` early (even while using only lightweight stages) so future schema changes have an explicit baseline.
 - Never mutate a shipped `VersionedSchema` enum in place — add a new `VersionedSchema` (with a bumped `Schema.Version`) and append `MigrationStage.lightweight(fromVersion:toVersion:)` or `MigrationStage.custom(fromVersion:toVersion:willMigrate:didMigrate:)`.
-- Inside `willMigrate` / `didMigrate`, use the *version-specific* nested model types (`SchemaV1.Article`, `SchemaV2.Article`), keep custom logic idempotent, and save before exiting the stage.
+- Inside `willMigrate` / `didMigrate`, use the *version-specific* nested model types (`SchemaV1.Article`, `SchemaV2.Article`), keep custom logic idempotent, and save before exiting the stage. Put backfills in `willMigrate`: a `didMigrate` that throws is never run again.
 
 ## Core Data ↔ SwiftData Coexistence
 

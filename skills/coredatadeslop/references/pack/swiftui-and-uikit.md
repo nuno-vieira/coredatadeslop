@@ -66,7 +66,7 @@ final class ArticlesViewController: UICollectionViewController, NSFetchedResults
 1. **Non-nil `cacheName` with mutable predicates/sorts:** Mutating `frc.fetchRequest.predicate` or `sortDescriptors` without calling `NSFetchedResultsController<T>.deleteCache(withName:)` throws an `NSInternalInconsistencyException` or produces broken section counts.
 2. **Missing `sectionNameKeyPath` as first sort descriptor:** The primary `NSSortDescriptor` must match `sectionNameKeyPath` ordering, or sections duplicate and jump erratically.
 3. **`performFetch()` on a background context driving UI directly:** Always bind UI-driving FRCs to `viewContext` (`mainQueueConcurrencyType`) with `automaticallyMergesChangesFromParent = true`.
-4. **Cell configuration with `object(with:)` instead of `existingObject(with:)`:** Use `try? viewContext.existingObject(with: objectID) as? Article` inside cell providers so transiently deleted rows degrade gracefully instead of crashing with `NSObjectInaccessibleException`.
+4. **Cell configuration with `object(with:)` instead of `existingObject(with:)`:** Use `try? viewContext.existingObject(with: objectID) as? Article` inside cell providers so transiently deleted rows degrade gracefully instead of rendering blank.
 
 - **Find:** `viewContext.fetch(` inside SwiftUI `var body`; `NSDiffableDataSourceSnapshot<..., SomeManagedObject>`; `NSFetchedResultsController` with `cacheName != nil` alongside predicate/sort mutation; `sectionNameKeyPath` not matching `sortDescriptors.first`; `viewContext.object(with:)` in diffable cell providers.
 - **Clear:** `NSFetchedResultsController` with `cacheName: nil`, `fetchBatchSize > 0`, `NSManagedObjectID` diffable identifiers, and `try? viewContext.existingObject(with:)`.

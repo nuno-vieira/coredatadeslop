@@ -21,7 +21,7 @@
     "avoidLabel": "Unique constraint on entity while background context keeps `NSMergePolicy.error`",
     "avoid": "let bg = container.newBackgroundContext()\n// Default NSMergePolicy.error crashes with\n// CocoaError.managedObjectConstraintMerge (133021)",
     "useLabel": "Use Swift 6-safe `NSMergePolicy.*` static properties on every writer",
-    "use": "// Server-sync upsert writer: incoming values win\nbg.mergePolicy = NSMergePolicy.mergeByPropertyObjectTrump\n// Read-mostly keep-existing writer:\nviewContext.mergePolicy = NSMergePolicy.mergeByPropertyStoreTrump"
+    "use": "// Full-payload upsert writer: unset attributes reset to nil/default\nbg.mergePolicy = NSMergePolicy.mergeByPropertyObjectTrump\n// Read-mostly keep-existing writer:\nviewContext.mergePolicy = NSMergePolicy.mergeByPropertyStoreTrump"
   },
   "5": {
     "avoidLabel": "Default insecure `NSKeyedUnarchiveFromData` and inline media blobs",
@@ -39,7 +39,7 @@
     "avoidLabel": "Editing a shipped `.xcdatamodel` or renaming without `renamingIdentifier`",
     "avoid": "<!-- Editing Model v1 after release breaks existing users with\n     NSPersistentStoreIncompatibleVersionHashError (134100) -->\n<attribute name=\"paintColor\" attributeType=\"String\"/>",
     "useLabel": "New `.xcdatamodel` version with `renamingIdentifier` preserving data",
-    "use": "<!-- Model v2.xcdatamodel/contents -->\n<attribute name=\"paintColor\" attributeType=\"String\"\n  renamingIdentifier=\"color\"/>"
+    "use": "<!-- Model v2.xcdatamodel/contents -->\n<attribute name=\"paintColor\" attributeType=\"String\"\n  elementID=\"color\"/> <!-- Renaming ID: keep \"color\" in every later version -->"
   },
   "8": {
     "avoidLabel": "Using latest Swift `NSManagedObject` subclasses inside a migration handler",
@@ -123,7 +123,7 @@
     "avoidLabel": "Stringly-typed `userInfo` casts or observing `NSManagedObject` messages off-main",
     "avoid": "NotificationCenter.default.addObserver(forName: .NSPersistentStoreRemoteChange, ...) { n in\n  let token = n.userInfo?[NSPersistentHistoryTokenKey] as? NSPersistentHistoryToken\n}",
     "useLabel": "Typed `NotificationCenter.AsyncMessage` `[iOS 27+]` (`.remoteChange`, `.eventChanged`)",
-    "use": "let token = NotificationCenter.default.addObserver(\n  of: container.persistentStoreCoordinator, for: .remoteChange\n) { msg in\n  // Strongly typed & Sendable: msg.storeUUID, msg.storeURL, msg.historyToken\n  Task { await historyProcessor.process(upTo: msg.historyToken) }\n}"
+    "use": "self.token = NotificationCenter.default.addObserver(\n  of: container.persistentStoreCoordinator, for: .remoteChange\n) { msg in\n  // Strongly typed & Sendable: msg.storeUUID, msg.storeURL, msg.historyToken\n  Task { await historyProcessor.process(upTo: msg.historyToken) }\n}"
   },
   "22": {
     "avoidLabel": "Saving unconditionally inside a loop or shadowing `hasPersistentChangedValues`",

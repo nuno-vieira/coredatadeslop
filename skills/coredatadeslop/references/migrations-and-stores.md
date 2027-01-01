@@ -12,26 +12,28 @@ Schema changes ship to users with years of on-disk `.sqlite` files across multip
 
 ## Immutable model versions and renaming identifiers (#7)
 
-Core Data hashes entity/attribute/relationship definitions into a version hash. Editing a previously shipped `.xcdatamodel` breaks migration for every user still on that version (`NSPersistentStoreIncompatibleVersionHashError`, code 134100).
+Core Data hashes entity/attribute/relationship definitions into a version hash. Changing anything in that hash in a previously shipped `.xcdatamodel` breaks migration for every user still on that version (`NSPersistentStoreIncompatibleVersionHashError`, code 134100).
 
 1. **Always add a new `.xcdatamodel` version** (Editor → Add Model Version) and update `.xccurrentversion`.
 2. **Keep every historical `.xcdatamodel`** in the `.xcdatamodeld` bundle so users jumping from V1 → V5 can migrate cleanly.
-3. **Set `renamingIdentifier` to the previous name** whenever renaming an entity, attribute, or relationship. Without it, lightweight migration emits `DROP` + `ADD` and silently wipes existing user data.
-   - Chained renames work automatically (`V1: color` → `V2: paintColor [renamingID=color]` → `V3: primaryColor [renamingID=paintColor]`).
+3. **Set `renamingIdentifier` to the name it first shipped with** whenever renaming an entity, attribute, or relationship (Xcode's **Renaming ID** field, saved as `elementID` in `contents` XML). Without it, lightweight migration emits `DROP` + `ADD` and silently wipes existing user data.
+   - **Never change or remove it later:** Core Data matches identifier to identifier, and an unset identifier is the property's own name. Chain renames as `V1: color` → `V2: paintColor [renamingID=color]` → `V3: primaryColor [renamingID=color]`. With `paintColor` (or nothing) in V3, the store still loads and the column is silently empty, for V1 and V2 users alike. For an entity, dropping the identifier can also make the store fail to load (134110).
 4. **Verify lightweight compatibility before shipping:**
 
 ```swift
-// Fails fast in unit tests if a change silently exceeds lightweight migration
+// Throws if the models can't be mapped. Succeeding is NOT proof: it also succeeds for a rename with no
+// identifier (data dropped) and for optional → non-optional with no default (store load then fails with 134110).
+// Always migrate a seeded old store too and assert on its values.
 let mapping = try NSMappingModel.inferredMappingModel(
     forSourceModel: sourceModel,
     destinationModel: destinationModel
 )
 ```
 
-- **Lightweight-supported changes:** Add/remove/rename entity, attribute, or relationship; optional → non-optional *with a default value*; non-optional → optional; change relationship cardinality (to-one ↔ to-many) or ordering; add/move attributes along an existing entity hierarchy; add/remove indexes or composite attributes.
-- **Not lightweight:** Optional → non-optional without a static default (needs backfill); splitting/denormalizing data across entities; changing attribute data types losslessly (e.g. `String` → `Int64`); deduplicating rows before adding a new unique constraint; merging unrelated entity hierarchies.
-- **Find:** `git diff` editing an already-shipped `.xcdatamodel/contents` instead of adding a new version; deleted `.xcdatamodel` folders; removed attribute + newly added similar attribute in a new model version without `renamingIdentifier=`.
-- **Clear:** Editing an unreleased `.xcdatamodel` added on the same feature branch that has never shipped to TestFlight/production.
+- **Lightweight-supported changes:** Add/remove/rename entity, attribute, or relationship; optional → non-optional *with a default value*; non-optional → optional; change a relationship from to-one to to-many, or its ordering; widen a numeric type (narrowing one also migrates, but corrupts values: `Int64` 70000 becomes `Int16` 4464); add/move attributes along an existing entity hierarchy; add/remove composite attributes. Fetch indexes, default values, validation rules, delete rules, and class names are **not** in the version hash: changing only those triggers no migration, so a new index never reaches existing stores until you also set the entity's `versionHashModifier`.
+- **Not lightweight:** To-many → to-one; optional → non-optional without a static default (needs backfill); splitting/denormalizing data across entities; changing an attribute to or from `String`; deduplicating rows before adding a new unique constraint; merging unrelated entity hierarchies.
+- **Find:** `git diff` editing an already-shipped `.xcdatamodel/contents` instead of adding a new version; deleted `.xcdatamodel` folders; removed attribute + newly added similar attribute in a new model version without `elementID=`; an `elementID` that changed or disappeared between versions; a new `<fetchIndex>` on a shipped entity with no `versionHashModifier=` change.
+- **Clear:** Default value, validation, delete rule, and class name edits that leave every entity's version hash unchanged; editing an unreleased `.xcdatamodel` added on the same feature branch that has never shipped to TestFlight/production.
 
 ## Staged migrations `[iOS 17+]` (#8)
 
@@ -47,6 +49,9 @@ let v2Ref = NSManagedObjectModelReference(
     versionChecksum: v2Model.versionChecksum
 )
 
+// `willMigrateHandler` still sees the V1 schema, so `slug` must already be an optional attribute in V1 and
+// become non-optional in V2. If V1 doesn't have it, add it as optional in an extra version first and backfill here.
+// Never backfill in `didMigrateHandler`: if it throws or the app is killed there, it never runs again.
 let backfillStage = NSCustomMigrationStage(migratingFrom: v1Ref, to: v2Ref)
 backfillStage.willMigrateHandler = { migrationManager, _ in
     guard let container = migrationManager.container else { return }
@@ -64,7 +69,7 @@ backfillStage.willMigrateHandler = { migrationManager, _ in
     }
 }
 
-// Each model checksum may appear in ONLY ONE stage — do NOT repeat v2Model.versionChecksum here,
+// Don't repeat v2Model.versionChecksum in a lightweight stage after a custom stage already ends on it,
 // or NSStagedMigrationManager throws NSInvalidArgumentException ("Duplicate version checksums across stages detected.")!
 let lightweightTail = NSLightweightMigrationStage([v3Model.versionChecksum])
 let migrationManager = NSStagedMigrationManager([backfillStage, lightweightTail])
@@ -77,11 +82,12 @@ description.setOption(
 
 Critical staged-migration rules:
 
-- **One distinct model version per stage boundary:** Every stage transitions between distinct `.xcdatamodel` versions with unique `versionChecksum`s.
+- **One distinct model version per stage boundary:** Every stage transitions between distinct `.xcdatamodel` versions with unique `versionChecksum`s. Consecutive custom stages do share their boundary (V1 → V2, then V2 → V3).
+- **List every shipped version:** With a staged manager set, a store whose version is in no stage fails to load (134504), even when inferred migration could have handled it. Put each lightweight version in an `NSLightweightMigrationStage`.
 - **Never reference current `NSManagedObject` Swift subclasses inside `willMigrateHandler` / `didMigrateHandler`:** Those classes reflect the *latest* schema, not the intermediate V1/V2 schema. Use `NSFetchRequest<NSManagedObject>(entityName:)` and `value(forKey:)` / `setValue(_:forKey:)`.
-- **Make custom handlers restartable/idempotent:** If the OS terminates the app mid-migration, Core Data restarts the stage; filter only unmigrated rows and save in bounded batches.
+- **Make custom handlers restartable/idempotent:** If the app is killed inside `willMigrateHandler`, the store is still on the old version and the stage runs again, so filter only unmigrated rows and save in bounded batches. By `didMigrateHandler` the store is already on the new version: an interruption there loads cleanly next time and leaves the remaining rows unfilled for good.
 - **Pinning checksums:** Read `model.versionChecksum` `[iOS 17+]` or the `version checksum:` line from Xcode's `.xcdatamodeld` build log. Also see `NSPersistentStoreModelVersionChecksumKey` `[iOS 18+]` in store metadata.
-- **Find:** `NSCustomMigrationStage` referencing typed Swift `NSManagedObject` subclasses (e.g. `Article.fetchRequest()`), non-idempotent inserts inside `willMigrateHandler`/`didMigrateHandler`, or manual `NSMigrationManager` code written on an iOS 17+ target where staged migration fits cleanly.
+- **Find:** `NSCustomMigrationStage` referencing typed Swift `NSManagedObject` subclasses (e.g. `Article.fetchRequest()`), non-idempotent inserts inside `willMigrateHandler`, backfills inside `didMigrateHandler`, or manual `NSMigrationManager` code written on an iOS 17+ target where staged migration fits cleanly.
 - **Clear:** Projects supporting iOS < 17 that must use `NSMappingModel` / `NSEntityMigrationPolicy` (still verify idempotency and multi-version fixture tests).
 
 ## Deferred lightweight migration `[iOS 14+]` (#9)

@@ -78,7 +78,7 @@ request.propertiesToGroupBy = ["categoryName"]
 
 ### Memory bounds on bulk imports
 
-An `NSManagedObjectContext` strongly holds every inserted, updated, and fetched object until it is reset or deallocated:
+An `NSManagedObjectContext` strongly holds inserted, updated, and deleted objects until they are saved. Fetched objects stay alive while your code, or another live object's relationship, references them:
 
 ```swift
 try await container.performBackgroundTask { context in
@@ -104,11 +104,12 @@ try await container.performBackgroundTask { context in
 
 Declare Fetch Indexes in `.xcdatamodel` for attributes frequently used in `WHERE` predicates, unique/lookup keys, and `ORDER BY` sorts:
 - **Composite index order:** Put equality columns first and range/sort columns last (e.g. `(channelId, createdAt DESC)` for `channelId == %@ ORDER BY createdAt DESC`).
-- **Avoid over-indexing:** Every extra index slows inserts and updates; index only queried paths verified with `-com.apple.CoreData.SQLDebug 3` (`EXPLAIN QUERY PLAN`).
+- **Avoid over-indexing:** Every extra index slows inserts and updates; index only queried paths verified with `-com.apple.CoreData.SQLDebug 4` (`EXPLAIN QUERY PLAN`; level 3 doesn't print it).
+- **Shipped entities:** Indexes aren't part of the version hash, so adding one migrates nothing. Set a new `versionHashModifier` on the entity in the same model version, or only fresh installs get the index.
 
 ### Index-usable predicates
 
-- **String search:** `name CONTAINS[cd] %@` forces a full table scan in SQLite. For prefix search on large tables, add a derived attribute `searchName = canonical:(name)`, index `searchName`, and query **`searchName BEGINSWITH[n] %@`** with a pre-folded search term (`.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)`). Plain `BEGINSWITH` compiles to `NSCoreDataStringSearch(...)` and scans every row; the `[n]` (normalized/binary) modifier emits `>= ? AND < ?` so SQLite can actually use the B-tree index! For full-text search, use `NSCoreDataCoreSpotlightDelegate` or SQLite FTS.
+- **String search:** `name CONTAINS[cd] %@` forces a full table scan in SQLite. For prefix search on large tables, add a derived attribute `searchName = canonical:(name)`, index `searchName`, and query **`searchName BEGINSWITH[n] %@`** with a pre-folded search term (`.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)` — with `.current`, a Turkish device folds `I` to `ı` and matches nothing). Plain `BEGINSWITH` compiles to `NSCoreDataStringSearch(...)` and scans every row; the `[n]` (normalized/binary) modifier emits `>= ? AND < ?` so SQLite can actually use the B-tree index! For full-text search, use `NSCoreDataCoreSpotlightDelegate` or SQLite FTS.
 - **Half-open date ranges:** Write `createdAt >= %@ AND createdAt < %@` rather than `BETWEEN` to avoid double-counting boundary timestamps.
 - **Predicate safety:** Never interpolate user input into `NSPredicate(format: "name == '\(userInput)'")` (format-string injection / crash on `%`, `'`, `\`); always bind values with `%@` and keypaths with `%K`.
 - **Compound predicates:** Put the cheapest, most selective indexed predicate first inside `NSCompoundPredicate(andPredicateWithSubpredicates:)`, and prefer avoiding `SUBQUERY` or `OR` across unindexed branches when a simpler indexed fetch works.

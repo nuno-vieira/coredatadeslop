@@ -54,7 +54,7 @@ do {
 }
 ```
 
-- On a failed single-object edit in `viewContext`, either `context.rollback()` (if no other unsaved user edits exist) or `context.refresh(failedObject, mergeChanges: false)` (or `context.delete(insertedObject)`) to evict only the bad mutation.
+- On a failed single-object edit in `viewContext`, either `context.rollback()` (if no other unsaved user edits exist) or `context.refresh(failedObject, mergeChanges: false)` if none of its relationships changed (or `context.delete(insertedObject)`) to evict only the bad mutation.
 - **Find:** `try? context.save()` or empty `catch {}` blocks on persistent writes; `catch` blocks that log and continue without rolling back or resolving the invalid object in a long-lived context.
 - **Clear:** Best-effort cache writes on an ephemeral `performBackgroundTask` context that is immediately discarded on error (still log the error for diagnostics).
 
@@ -86,8 +86,8 @@ override func willSave() {
 2. **Calling `context.save()` inside `willSave()`:** Causes infinite recursion and stack overflow.
 3. **Deleting external files inside `prepareForDeletion()`:** `prepareForDeletion()` runs when `context.delete(obj)` is called — *before* `save()`. If validation fails or the user cancels and rolls back, the file is already gone! Also avoid deleting external files in `willSave()` if the subsequent SQLite commit can still fail; record pending file URLs and remove them *after* `context.save()` succeeds (or reconcile orphaned files in a background sweep).
 
-- **Find:** Direct `self.prop = ...` inside `awakeFromInsert` or `willSave`; `managedObjectContext?.save()` inside `willSave`; `FileManager.default.removeItem` inside `prepareForDeletion`.
-- **Clear:** Canceling in-flight network/download tasks inside `prepareForDeletion()`, and `setPrimitiveValue` inside `awakeFromInsert`/`willSave`.
+- **Find:** Direct `self.prop = ...` inside `willSave` with no check that the value differs; `managedObjectContext?.save()` inside `willSave`; `FileManager.default.removeItem` inside `prepareForDeletion`.
+- **Clear:** Canceling in-flight network/download tasks inside `prepareForDeletion()`, `setPrimitiveValue` inside `awakeFromInsert`/`willSave`, and a `willSave` setter guarded by an equality check (Apple's documented pattern).
 
 ## Batch operations and what they bypass (#25)
 
@@ -99,7 +99,7 @@ override func willSave() {
 | Runs `validateFor*` & lifecycle hooks? | Yes | **No** |
 | Can set relationships during insert? | Yes | **No** (set relationships in a follow-up step) |
 | Updates in-memory contexts / FRC / `@FetchRequest`? | Yes (via auto-merge) | **No — requires merge or Persistent History** |
-| Respects `Deny` / custom deletion rules? | Yes | SQLite handles `Cascade`/`Nullify`; custom logic skipped |
+| Respects `Deny` / custom deletion rules? | Yes | SQLite handles `Cascade`/`Nullify`; custom logic skipped. A `Deny` match deletes nothing: with `.resultTypeObjectIDs` the result is just empty |
 
 Always merge batch results back into live contexts:
 
@@ -116,6 +116,7 @@ if let result = try backgroundContext.execute(deleteRequest) as? NSBatchDeleteRe
 }
 ```
 
+- **Related objects:** A batch delete also updates rows related to the deleted ones, and their IDs aren't in the result. If `viewContext` has one loaded, its next save throws 133020 under `NSMergePolicy.error`, so merge the history transaction instead (#26) or set a trump policy on `viewContext`.
 - For `NSBatchInsertRequest`: prefer the `managedObjectHandler` closure (`return true` to stop, `return false` to continue) over large `[[String: Any]]` arrays to avoid doubling memory; set `resultType = .objectIDs` if merging manually (`NSInsertedObjectsKey`).
 - For `NSBatchUpdateRequest`: use `resultType = .updatedObjectIDsResultType` (`NSUpdatedObjectsKey`) or Persistent History Tracking.
 - **Find:** `NSBatchInsertRequest`, `NSBatchUpdateRequest`, or `NSBatchDeleteRequest` executed on `viewContext`, or executed without either (a) `mergeChanges(fromRemoteContextSave:into:)` or (b) enabled Persistent History Tracking + remote-change merger; setting relationships inside an `NSBatchInsertRequest` handler.
@@ -131,7 +132,7 @@ A complete pipeline has **four parts**:
 3. **Fetcher & Merger:**
    - Fetch `NSPersistentHistoryChangeRequest.fetchHistory(after: lastToken)` on a dedicated background context.
    - Filter out your own transactions (`author != myAuthor`) to avoid redundant self-merges (except when batch operations ran under your own author — use a distinct author like `"BatchImporter"` for batch ops so `viewContext` still merges them!).
-   - Merge into `viewContext` via `NSManagedObjectContext.mergeChanges(fromRemoteContextSave: transaction.objectIDNotification().userInfo!, into: [viewContext])` (or `viewContext.mergeChanges(fromContextDidSave: transaction.objectIDNotification())`).
+   - Merge into `viewContext` via `NSManagedObjectContext.mergeChanges(fromRemoteContextSave: transaction.objectIDNotification().userInfo!, into: [viewContext])`. Don't use the instance method `mergeChanges(fromContextDidSave:)` here: it leaves rows changed by a batch update stale, and the next edit throws 133020.
    - Persist `transactions.last?.token` using `NSKeyedArchiver` (`requiringSecureCoding: true`) **only after** the merge succeeds!
 4. **Cleaner (purge safely):**
    - Never let history grow forever — SQLite transaction tables (`ZTRANSACTION`, `ZCHANGE`) bloat storage and slow fetches.

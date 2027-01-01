@@ -19,7 +19,7 @@ In Xcode 26+ SDK headers:
 
 - **`Sendable` types:** `NSPersistentContainer`, `NSPersistentCloudKitContainer`, `NSPersistentStoreCoordinator`, `NSManagedObjectContext`, `NSManagedObjectID`, `NSPersistentHistoryToken`, `NSPersistentCloudKitContainer.Event`.
 - **Explicitly non-`Sendable`:** `NSManagedObject` (`NS_SWIFT_NONISOLATED NS_SWIFT_NONSENDABLE`).
-- **Closure requirements:** `NSManagedObjectContext.perform`, `performAndWait`, `NSPersistentStoreCoordinator.perform`, `performAndWait`, and `NSPersistentContainer.performBackgroundTask` all take `@Sendable` closures.
+- **Closure requirements:** `NSManagedObjectContext.perform`, `performAndWait`, `NSPersistentStoreCoordinator.perform`, and `performAndWait` take `@Sendable` closures. The async `NSPersistentContainer.performBackgroundTask` doesn't, so from `@MainActor` code write `{ @Sendable context in ... }`. None of them constrain the return type: returning an `NSManagedObject` compiles without a warning.
 
 ### Auditing `NSManagedObjectContext` under Swift 6.2+
 
@@ -48,6 +48,7 @@ final class CoreDataStore: Sendable {
         try block(container.viewContext)
     }
 
+    // `block` runs before the save: call `obtainPermanentIDs(for:)` in it before returning an inserted object's `objectID`
     func performWrite<T: Sendable>(
         _ block: @escaping @Sendable (NSManagedObjectContext) throws -> T
     ) async throws -> T {

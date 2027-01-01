@@ -15,18 +15,23 @@ run_check() {
   swiftc -parse-as-library -swift-version 6 "$@" "$ROOT/scripts/verify-swift.swift" -o "$TMP_BIN"
 
   local sql_out
-  sql_out="$("$TMP_BIN" -com.apple.CoreData.SQLDebug 3 2>&1)" || {
+  sql_out="$("$TMP_BIN" -com.apple.CoreData.SQLDebug 4 -com.apple.CoreData.ConcurrencyDebug 1 2>&1)" || {
     echo "$sql_out" | tail -n 40 >&2
     exit 1
   }
   echo "$sql_out" | tail -n 3
 
-  if ! echo "$sql_out" | grep -q 'ZSEARCHNAME >= ? AND  t0.ZSEARCHNAME < ?'; then
+  if ! grep -q 'ZSEARCHNAME >= ? AND  t0.ZSEARCHNAME < ?' <<<"$sql_out"; then
     echo "FAIL ($label): BEGINSWITH[n] did not produce an index-usable SQLite range predicate!" >&2
     echo "$sql_out" | grep -i "SELECT.*ZARTICLE" >&2 || true
     exit 1
   fi
-  echo "OK ($label): BEGINSWITH[n] emits index-usable SQLite range scan (>= ? AND < ?)"
+  if ! grep -q 'SEARCH .*USING INDEX Z_Article_by_searchName' <<<"$sql_out"; then
+    echo "FAIL ($label): BEGINSWITH[n] did not use the searchName fetch index!" >&2
+    echo "$sql_out" | grep -E "SEARCH |SCAN " >&2 || true
+    exit 1
+  fi
+  echo "OK ($label): BEGINSWITH[n] emits index-usable SQLite range scan (>= ? AND < ?) and uses the fetch index"
 }
 
 # 1. Standard Swift 6 strict concurrency

@@ -4,7 +4,7 @@ Core Data tests frequently give false confidence because they run against `NSInM
 
 ## Shared `NSManagedObjectModel` Pattern
 
-Loading `.momd` twice in one test process registers two `NSEntityDescription` instances per entity and crashes with:
+Loading `.momd` twice in one test process registers two `NSEntityDescription` instances per entity, which logs these errors and crashes code that uses `Article.entity()`:
 `Failed to find a unique match for an NSEntityDescription` or `Multiple NSEntityDescriptions claim the NSManagedObject subclass`.
 
 ```swift
@@ -58,7 +58,7 @@ For every invariant or migration change, write:
 2. **Multi-version migration upgrade test** from a real older-version `.sqlite` fixture (or programmatically seeded V(N-1) store on disk):
    - Seed realistic edge-case rows in the old model version (nil optionals, duplicate candidates, relationships, empty strings).
    - Remove/close the old coordinator, open with the new model (+ `NSStagedMigrationManager` if applicable), and assert both row counts and migrated field values.
-   - Assert `NSMappingModel.inferredMappingModel(forSourceModel:destinationModel:)` succeeds when lightweight migration is claimed.
+   - Don't stop at `NSMappingModel.inferredMappingModel(forSourceModel:destinationModel:)`: it succeeds for renames that drop data and for optional → non-optional changes that then fail on a `nil` row.
 3. **Concurrency tests:** Run background write + `viewContext` merge tests with `-com.apple.CoreData.ConcurrencyDebug 1` enabled in the test scheme!
 
 ## Essential Launch & Scheme Debug Flags
@@ -69,7 +69,7 @@ Enable in Xcode Scheme → Run / Test → Arguments Passed On Launch:
 | --- | --- |
 | `-com.apple.CoreData.ConcurrencyDebug 1` | **Crashes immediately** on any thread/queue confinement violation (`NSManagedObject` or `NSManagedObjectContext` touched on wrong thread). Always enable in Debug & Test schemes. |
 | `-com.apple.CoreData.SQLDebug 1` | Logs every generated SQL statement and execution time (spot N+1 faults and full scans). |
-| `-com.apple.CoreData.SQLDebug 3` | Also logs SQLite `EXPLAIN QUERY PLAN` output (verify `.xcdatamodel` fetch indexes actually seek). |
+| `-com.apple.CoreData.SQLDebug 4` | Also logs SQLite `EXPLAIN QUERY PLAN` output (verify `.xcdatamodel` fetch indexes actually seek). |
 | `-com.apple.CoreData.MigrationDebug 1` | Logs migration stages, checksums, and inferred vs. custom mapping execution. |
 | `-com.apple.CoreData.CloudKitDebug 1` | Verbose `NSPersistentCloudKitContainer` setup/import/export traces. |
 
